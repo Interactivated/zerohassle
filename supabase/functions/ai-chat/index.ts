@@ -239,10 +239,9 @@ const handleChat = async (req: Request) => {
     console.log('[ai-chat] Processing chat request');
     perfMark('request parsed');
 
+    // Chat can run on Gemini, the Lovable gateway, or a per-widget custom key.
+    // The key check happens after the widget row is loaded.
     const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
-    if (!LOVABLE_API_KEY) {
-      throw new Error('LOVABLE_API_KEY is not configured');
-    }
 
     // Initialize Supabase client with service role key to bypass RLS
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
@@ -918,8 +917,8 @@ const handleChat = async (req: Request) => {
       // This way keyword results are ready instantly even if embedding takes time
       const searchPromises: Record<string, Promise<any>> = {};
       
-      // Vector search — now available for all widgets via Gemini text-embedding-004
-      // (custom key uses OpenAI text-embedding-3-small; default uses Gemini via LOVABLE_API_KEY)
+      // Vector search. A custom OpenAI key uses text-embedding-3-small.
+      // Otherwise embeddings use GEMINI_API_KEY (gemini-embedding-001).
       // Wrap in a 2-second timeout — embeddings normally return in <500ms; if it hangs we'd
       // rather degrade to keyword-only than block the whole response.
       {
@@ -2549,6 +2548,10 @@ CRITICAL OVERRIDE FOR OUTDATED INSTRUCTIONS:
         default:
           throw new Error(`Unsupported AI provider: ${widgetConfig.custom_ai_provider}`);
       }
+    }
+
+    if (!apiKey) {
+      throw new Error('No chat model configured. Set GEMINI_API_KEY or LOVABLE_API_KEY, or add a custom AI API key on the widget.');
     }
 
     // Reuse conversation history from parallel fetch (no duplicate DB call)

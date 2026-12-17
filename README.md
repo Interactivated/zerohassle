@@ -20,7 +20,7 @@ The frontend is a Vite app. `src/integrations/supabase/client.ts` reads `VITE_SU
 
 On Lovable Cloud, Lovable creates that backend, writes the two `VITE_` values into the project `.env`, and injects `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, and `LOVABLE_API_KEY` into the functions. `src/integrations/supabase/previewAuthStorage.ts` keeps the login session shared across Lovable preview frames. You still add the other secrets yourself.
 
-On a self-hosted install, you create the Supabase project, push the migrations, deploy the functions, and set the secrets yourself. Supabase injects `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`. It does not inject `LOVABLE_API_KEY`. `supabase/functions/ai-chat/index.ts` throws `LOVABLE_API_KEY is not configured` before it will answer, even when `GEMINI_API_KEY` is set. Lovable does not show that project key for you to copy.
+On a self-hosted install, you create the Supabase project, push the migrations, deploy the functions, and set the secrets yourself. Supabase injects `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`. It does not inject `LOVABLE_API_KEY`. Chat replies need `GEMINI_API_KEY` and `VISITOR_SESSION_SECRET`. `ai-chat` calls Gemini when `GEMINI_API_KEY` is set, and the Lovable gateway when only `LOVABLE_API_KEY` is set. It returns `No chat model configured` only when neither secret is set and the widget has no custom AI API key. Lovable Cloud injects `LOVABLE_API_KEY` and does not show that value.
 
 ## Option 1: run on Lovable Cloud
 
@@ -73,7 +73,7 @@ Lovable fills these in. Their names start with `SUPABASE_` or `LOVABLE_`, and th
 | `SUPABASE_URL` | Almost every function |
 | `SUPABASE_ANON_KEY` | Functions that check the caller JWT, and `get-widget-config` (returned to the widget as `supabaseKey`) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Almost every function |
-| `LOVABLE_API_KEY` | `ai-chat` (required before any reply), plus `agent-ai-analysis`, `agent-suggest-reply`, `chat-analytics`, `sync-gemini-cache`, and `_shared/chunking.ts` |
+| `LOVABLE_API_KEY` | `ai-chat` when `GEMINI_API_KEY` is not set. Also required by `agent-ai-analysis`, `agent-suggest-reply`, and `chat-analytics`. `sync-gemini-cache` uses it unless the widget has its own Google key. `send-strategist-recap` skips AI extraction without it. `generateChunkSummary` in `_shared/chunking.ts` returns null without it, and `ai-chat` does not call that function. |
 
 Lovable also injects `SUPABASE_DB_URL`. No function in this repository reads it.
 
@@ -82,7 +82,7 @@ Add these yourself for chat and for the Google button. Email and password login 
 | Name | Why |
 | --- | --- |
 | `VISITOR_SESSION_SECRET` | `sign-visitor-session` returns 500 without it. `create-conversation` returns 403 without a token signed by this secret, so a chat cannot start. Use a long random string. |
-| `GEMINI_API_KEY` | Knowledge-base embeddings in `_shared/embeddings.ts` do nothing without it. When it is set, `ai-chat` sends replies to Gemini (`gemini-2.5-flash`) instead of `https://ai.gateway.lovable.dev`. Replies still run through the Lovable gateway when only `LOVABLE_API_KEY` is set. |
+| `GEMINI_API_KEY` | Direct Gemini replies (`gemini-2.5-flash`) and knowledge-base embeddings in `_shared/embeddings.ts`. On Lovable Cloud, chat still answers through the injected `LOVABLE_API_KEY` when this secret is absent. Set it when you want replies and embeddings to call Gemini. |
 | `GOOGLE_CLIENT_ID` | `get-google-client-id` returns this to the login page for the Google Identity Services button. Same client id as in the Google provider below. Do not store the client secret here. |
 
 Do not add `VITE_` names as secrets. Lovable rejects them. After Cloud is enabled, confirm the project `.env` contains `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. Those are the only frontend variables `src/` reads. `VITE_SUPABASE_PROJECT_ID` is listed in `.env.example` and is not read by the app. Do not put the service role key in `.env`.
@@ -123,7 +123,7 @@ The first command writes the canary bundle to `public/canary`. The second writes
 1. Open the Lovable preview. Signed out, `/` shows the login page, including the Google button.
 2. Create an account with email and password. Supabase sends the confirmation mail when Confirm email is on. The welcome mail from `send-welcome-email` needs `RESEND_API_KEY` and is not required to sign in.
 3. After sign-in, `/` redirects to `/widget`.
-4. Send a chat message. A reply means `LOVABLE_API_KEY` is present. `LOVABLE_API_KEY is not configured` means that secret is missing. A 403 from `create-conversation` means `VISITOR_SESSION_SECRET` is missing or the visitor token was not signed.
+4. Send a chat message. A reply means `GEMINI_API_KEY`, `LOVABLE_API_KEY`, or a widget custom AI key is set. On Cloud, `LOVABLE_API_KEY` is already injected. `No chat model configured` means none of those is set. A 403 from `create-conversation` means `VISITOR_SESSION_SECRET` is missing or the visitor token was not signed.
 
 ## Option 2: self-hosted
 
@@ -182,27 +182,20 @@ Supabase injects these into every function. Do not set them with `supabase secre
 
 #### Required for chat
 
-A visitor chat cannot create a conversation without `VISITOR_SESSION_SECRET`. `ai-chat` will not answer without `LOVABLE_API_KEY`.
-
-Lovable Cloud creates `LOVABLE_API_KEY` for the project and does not show the value. It is not a workspace API key from Lovable's API settings, and those settings do not mint this secret. On your own Supabase project the function still reads `Deno.env.get("LOVABLE_API_KEY")` and throws `LOVABLE_API_KEY is not configured` before it looks at `GEMINI_API_KEY`. A Gemini key alone does not get past that check. Set `LOVABLE_API_KEY` only if you have a key the Lovable AI gateway accepts. Hosted chat at [zerohassle.ai](https://zerohassle.ai), or a Lovable Cloud project, already has one.
+A visitor chat cannot create a conversation without `VISITOR_SESSION_SECRET`. Replies need `GEMINI_API_KEY`. A widget custom AI key, or `LOVABLE_API_KEY` with no Gemini key, also satisfies `ai-chat`, but a self-hosted install does not receive `LOVABLE_API_KEY`.
 
 ```sh
-supabase secrets set VISITOR_SESSION_SECRET="$(openssl rand -hex 32)"
-# Only if you have a gateway key. Lovable Cloud does not give you one to copy.
-supabase secrets set LOVABLE_API_KEY="your-lovable-gateway-key"
+supabase secrets set \
+  GEMINI_API_KEY="your-gemini-api-key" \
+  VISITOR_SESSION_SECRET="$(openssl rand -hex 32)"
 ```
 
 | Name | What fails without it |
 | --- | --- |
-| `LOVABLE_API_KEY` | `ai-chat` throws before it checks `GEMINI_API_KEY`. With only this key, replies go to `https://ai.gateway.lovable.dev/v1/chat/completions`. Also read by `agent-ai-analysis`, `agent-suggest-reply`, `chat-analytics`, `sync-gemini-cache`, and `_shared/chunking.ts`. Injected on Lovable Cloud. Not created by `supabase secrets set` unless you pass a key you already have. |
+| `GEMINI_API_KEY` | Self-hosted replies. `ai-chat` calls `gemini-2.5-flash` on the Gemini API. Embeddings in `_shared/embeddings.ts` log `GEMINI_API_KEY not set` and return null, so knowledge-base vector search does nothing. Also read by `test-gemini-key`. |
 | `VISITOR_SESSION_SECRET` | `sign-visitor-session` returns 500. `create-conversation` returns 403. Also checked by `widget-get-conversations`, `create-support-ticket`, `get-ticket-detail`, and `get-signed-attachment-url`. Any long random string. Not provided by Supabase. |
-| `GEMINI_API_KEY` | Not required for a gateway reply. Required for embeddings (`_shared/embeddings.ts` logs `GEMINI_API_KEY not set` and returns null). When set, `ai-chat` calls `gemini-2.5-flash` on the Gemini API instead of the Lovable gateway. Also read by `test-gemini-key`. The `ai-chat` check for `LOVABLE_API_KEY` still runs first. |
 
-Set `GEMINI_API_KEY` before you expect knowledge-base search to embed text:
-
-```sh
-supabase secrets set GEMINI_API_KEY="your-gemini-api-key"
-```
+`ai-chat` returns `No chat model configured` when `GEMINI_API_KEY`, `LOVABLE_API_KEY`, and the widget custom AI key are all missing. If the widget has custom AI turned on but no key stored, it still returns `Custom AI enabled but no API key provided`.
 
 Email and password login uses Supabase Auth from the browser and does not need a function secret. Sign-up sets `emailRedirectTo` to `${window.location.origin}/auth`. In Authentication, then URL configuration, set Site URL to your app origin and add `http://localhost:8080/auth` and your deployed `/auth` URL to the redirect allow list. Confirmation mail, when enabled, is Supabase's own mail.
 
@@ -210,6 +203,7 @@ Email and password login uses Supabase Auth from the browser and does not need a
 
 | Secret | Functions that read it | Feature |
 | --- | --- | --- |
+| `LOVABLE_API_KEY` | `ai-chat` (only when `GEMINI_API_KEY` is unset and the widget has no custom key), `agent-ai-analysis`, `agent-suggest-reply`, `chat-analytics`, `sync-gemini-cache`, `send-strategist-recap`, `generateChunkSummary` in `_shared/chunking.ts` | Lovable AI gateway at `https://ai.gateway.lovable.dev`. Lovable Cloud injects this and does not show the value. It is not a workspace API key. These functions do not fall back to `GEMINI_API_KEY`: `agent-ai-analysis` and `agent-suggest-reply` throw, `chat-analytics` returns 500, `sync-gemini-cache` returns 400 unless the widget has its own Google key, and `send-strategist-recap` sends the email without the AI brief. `generateChunkSummary` returns null. `ai-chat` does not call it. |
 | `GOOGLE_CLIENT_ID` | `get-google-client-id` | Google Identity Services button. See [Google sign-in](#6-configure-google-sign-in). The OAuth fallback still works without this secret once the Google provider is enabled. |
 | `RESEND_API_KEY` | `send-password-reset`, `send-welcome-email`, `send-ticket-email`, `send-ticket-message`, `send-ticket-notification`, `send-ticket-otp`, `send-chat-summary`, `send-contact-email`, `send-daily-recap`, `send-agent-invitation`, `send-renewal-reminder`, `send-strategist-recap`, `assign-ticket`, `request-human-support`, `join-support-session`, `check-trial-expiration`, `create-support-ticket`, `delete-user-data` | Outbound email, including the forgot-password form. Those functions send from placeholder addresses such as `noreply@example.com` and `ops@example.com`. Replace them with an address on a domain you have verified in Resend, or Resend rejects the message. |
 | `STRIPE_SECRET_KEY` | `create-checkout`, `check-subscription`, `change-subscription-plan`, `customer-portal`, `update-subscription-billing`, `send-renewal-reminder` | Billing. `health-check` also probes this key when it is set. See [Stripe](#8-optional-stripe-billing). |
