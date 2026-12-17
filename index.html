@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    
+    <!-- PWA Meta Tags -->
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#6366f1" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="ZeroHassle Support" />
+    <link rel="apple-touch-icon" href="/pwa-icon-192.png" />
+    <title>ZeroHassle Support</title>
+    <meta name="description" content="AI support desk.">
+    <meta name="author" content="ZeroHassle" />
+    
+    <!-- Fonts - Preload critical font files for reduced CLS -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preload" href="https://fonts.gstatic.com/s/inter/v18/UcCO3FwrK3iLTeHuS_nVMrMxCp50SjIw2boKoduKmMEVuLyfAZ9hjp-Ek-_EeA.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="https://fonts.gstatic.com/s/syne/v22/8vIS7w4qzmVxsWxjBZRjr0FKM_04uT6kR47NCV5Z.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Syne:wght@500;600;700&display=swap">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Syne:wght@500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <!-- Hero image is loaded via picture element with WebP/JPG sources -->
+    <!-- Preload LCP images for faster discovery -->
+    <link rel="preload" as="image" href="/assets/zerohassle-logo-dark.png" fetchpriority="high">
+    <link rel="preload" as="image" href="/assets/zerohassle-logo-light.png" fetchpriority="high">
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Syne:wght@500;600;700&display=swap" rel="stylesheet"></noscript>
+    <style>
+      /* Critical CSS for First Contentful Paint - Prevents CLS */
+      :root {
+        --background: 240 10% 98%;
+        --foreground: 230 25% 10%;
+        --primary: 258 90% 66%;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --background: 230 35% 6%;
+          --foreground: 240 10% 96%;
+        }
+      }
+      /* Font fallback with size-adjust to prevent CLS */
+      @font-face {
+        font-family: 'Inter Fallback';
+        src: local('Arial');
+        size-adjust: 107%;
+        ascent-override: 90%;
+        descent-override: 22%;
+        line-gap-override: 0%;
+      }
+      @font-face {
+        font-family: 'Syne Fallback';
+        src: local('Arial Black');
+        size-adjust: 95%;
+        ascent-override: 95%;
+        descent-override: 25%;
+        line-gap-override: 0%;
+      }
+      html { 
+        font-size: 16px; 
+        line-height: 1.5;
+      }
+      body { 
+        font-family: Inter, 'Inter Fallback', system-ui, -apple-system, sans-serif;
+        margin: 0;
+        background-color: hsl(var(--background));
+        color: hsl(var(--foreground));
+        /* Prevent layout shift during hydration */
+        overflow-x: hidden;
+      }
+      #root { 
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+      }
+
+      h1, h2, h3, h4, h5, h6 {
+        font-family: Syne, 'Syne Fallback', Inter, sans-serif;
+      }
+      /* Loading placeholder */
+      .initial-loader {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        background-color: hsl(var(--background));
+        z-index: 9999;
+        opacity: 1;
+        transition: opacity 0.3s ease-out;
+      }
+      .initial-loader.hidden { opacity: 0; pointer-events: none; }
+      .loader-content {
+        text-align: center;
+        padding: 2rem;
+      }
+      .loader-brand {
+        font-size: 1.5rem;
+        font-weight: 700;
+        background: linear-gradient(135deg, hsl(258 90% 66%), hsl(199 89% 48%));
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        background-clip: text;
+        margin-bottom: 1rem;
+      }
+      .loader-spinner {
+        width: 40px;
+        height: 40px;
+        border: 3px solid hsl(var(--foreground) / 0.1);
+        border-top-color: hsl(var(--primary));
+        border-radius: 50%;
+        animation: spin 1s linear infinite;
+        margin: 0 auto;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
+    <script>
+      // Remove loader when app is ready
+      window.addEventListener('DOMContentLoaded', function() {
+        var loader = document.getElementById('initial-loader');
+        if (loader) {
+          setTimeout(function() {
+            loader.classList.add('hidden');
+            setTimeout(function() { loader.remove(); }, 300);
+          }, 100);
+        }
+      });
+    </script>
+
+    <!-- Open Graph / Facebook -->
+    <meta property="og:site_name" content="ZeroHassle AI" />
+    
+    
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://your-domain.example" />
+    
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="ZeroHassle AI - Smart AI Customer Support" />
+    <meta property="og:locale" content="en_US" />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@zerohassle" />
+    <meta name="twitter:creator" content="@zerohassle" />
+    
+    
+    
+    <meta name="twitter:image:alt" content="ZeroHassle AI - Smart AI Customer Support" />
+
+    <!-- Additional SEO Meta Tags -->
+    <meta name="keywords" content="AI chatbot, customer support, helpdesk, live chat, ticketing system, knowledge base, AI assistant, website chatbot, e-commerce support, SaaS support">
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="googlebot" content="index, follow" />
+    <meta name="bingbot" content="index, follow" />
+    <meta name="revisit-after" content="7 days" />
+    <meta name="rating" content="general" />
+    <meta name="distribution" content="global" />
+    <meta name="coverage" content="Worldwide" />
+    <meta name="target" content="all" />
+    <meta name="HandheldFriendly" content="True" />
+    <meta name="MobileOptimized" content="320" />
+    
+    <!-- Geo Tags for international targeting -->
+    <meta name="geo.region" content="EU" />
+    <meta name="ICBM" content="52.3676, 4.9041" />
+    
+    <!-- Structured Data - Organization -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "Organization",
+      "name": "ZeroHassle",
+      "url": "https://your-domain.example",
+      "logo": "https://your-domain.example/images/zerohassle-logo-light.png",
+      "description": "AI-powered customer support solution for websites and e-commerce businesses. Train in minutes, deploy in seconds.",
+      "foundingDate": "2024",
+      "contactPoint": {
+        "@type": "ContactPoint",
+        "contactType": "customer support",
+        "email": "hello@example.com",
+        "availableLanguage": ["English", "Dutch", "German", "French"]
+      }
+    }
+    </script>
+    
+    <!-- Structured Data - SoftwareApplication -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "ZeroHassle AI",
+      "applicationCategory": "BusinessApplication",
+      "applicationSubCategory": "Customer Support Software",
+      "operatingSystem": "Web",
+      "offers": {
+        "@type": "AggregateOffer",
+        "lowPrice": "0",
+        "highPrice": "149",
+        "priceCurrency": "EUR",
+        "offerCount": "4"
+      },
+      "aggregateRating": {
+        "@type": "AggregateRating",
+        "ratingValue": "4.9",
+        "bestRating": "5",
+        "ratingCount": "127"
+      },
+      "description": "AI-powered customer support chatbot that learns your products and delights customers 24/7",
+      "featureList": ["AI Chatbot", "Live Chat", "Ticketing System", "Knowledge Base", "Multi-website Support", "Analytics Dashboard", "GDPR Compliant", "Enterprise Security"]
+    }
+    </script>
+
+    <!-- Structured Data - WebSite with SearchAction -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      "name": "ZeroHassle AI",
+      "url": "https://your-domain.example",
+      "description": "The Smartest AI Assistant for Your Website",
+      "publisher": {
+        "@type": "Organization",
+        "name": "ZeroHassle"
+      }
+    }
+    </script>
+    <meta property="og:title" content="ZeroHassle AI - The Smartest AI Assistant for Your Website">
+  <meta name="twitter:title" content="ZeroHassle AI - The Smartest AI Assistant for Your Website">
+  <meta property="og:description" content="Train your AI assistant in minutes. Deploy in seconds. Delight your customers forever. Fully product-aware, works with all LLMs. Start your free trial today.">
+  <meta name="twitter:description" content="Train your AI assistant in minutes. Deploy in seconds. Delight your customers forever. Fully product-aware, works with all LLMs. Start your free trial today.">
+</head>
+
+  <body>
+    <div id="initial-loader" class="initial-loader">
+      <div class="loader-content">
+        <div class="loader-brand">ZeroHassle AI</div>
+        <div class="loader-spinner"></div>
+      </div>
+    </div>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

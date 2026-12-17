@@ -1,0 +1,15 @@
+# Widget loader — must always reflect the latest version pointer.
+# Short max-age so any version bump propagates within ~1 minute,
+# while versioned bundle filenames (zerohassle-chat-widget.X.Y.Z.js)
+# keep their default long cache.
+/chat-widget-loader.js
+  Cache-Control: public, max-age=60, must-revalidate
+  CDN-Cache-Control: public, max-age=60
+
+/live/chat-widget-loader.js
+  Cache-Control: public, max-age=60, must-revalidate
+  CDN-Cache-Control: public, max-age=60
+
+/canary/chat-widget-loader.js
+  Cache-Control: public, max-age=60, must-revalidate
+  CDN-Cache-Control: public, max-age=60
