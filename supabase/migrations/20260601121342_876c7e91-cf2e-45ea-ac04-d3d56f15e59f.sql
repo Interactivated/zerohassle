@@ -1,0 +1,2 @@
+DELETE FROM public.document_chunks WHERE document_id IN ('97ce20ee-3f48-4612-8e99-b365fe545245','62e27ea5-0f8e-475a-9164-a4d225feacc8','1633b499-3ad4-45fc-b545-ae9e8e4d9094');
+DELETE FROM public.knowledge_documents WHERE id IN ('97ce20ee-3f48-4612-8e99-b365fe545245','62e27ea5-0f8e-475a-9164-a4d225feacc8','1633b499-3ad4-45fc-b545-ae9e8e4d9094');

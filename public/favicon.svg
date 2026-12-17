@@ -1,0 +1,21 @@
+<svg width="60" height="60" viewBox="0 0 60 60" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="zhGradient" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#1E3A8A"/>
+      <stop offset="100%" stop-color="#22C55E"/>
+    </linearGradient>
+  </defs>
+  <!-- Head circle with gradient -->
+  <circle cx="30" cy="28" r="20" fill="none" stroke="url(#zhGradient)" stroke-width="4"/>
+  <!-- Left headphone -->
+  <path d="M8 25 Q4 28 6 36 Q8 44 14 44 L14 38 Q10 38 10 32 Q10 28 12 26" fill="#1E3A8A"/>
+  <!-- Right headphone -->
+  <path d="M52 25 Q56 28 54 36 Q52 44 46 44 L46 38 Q50 38 50 32 Q50 28 48 26" fill="#22C55E"/>
+  <!-- Headband arc -->
+  <path d="M12 24 Q30 4 48 24" stroke="url(#zhGradient)" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <!-- Eyes -->
+  <rect x="22" y="24" width="4" height="5" rx="1" fill="#1E3A8A"/>
+  <rect x="34" y="24" width="4" height="5" rx="1" fill="#22C55E"/>
+  <!-- Smile -->
+  <path d="M22 34 Q30 42 38 34" stroke="#64748B" stroke-width="3" fill="none" stroke-linecap="round"/>
+</svg>

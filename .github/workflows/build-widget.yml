@@ -1,0 +1,95 @@
+name: Build Widget and Commit
+
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: 'Reason for manual trigger'
+        required: false
+        default: 'Manual rebuild'
+  push:
+    branches:
+      - main
+      - develop
+    paths:
+      - '**.js'
+      - '**.jsx'
+      - '**.ts'
+      - '**.tsx'
+      - '**.css'
+      - '**.scss'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'build-widget.sh'
+      - 'src/**'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        token: ${{ secrets.GITHUB_TOKEN }}
+    
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+        cache: 'npm'
+    
+    - name: Install dependencies
+      run: npm install
+    
+    - name: Make build script executable
+      run: chmod +x build-widget.sh
+    
+    - name: Build canary widget
+      run: WIDGET_VERSION=canary ./build-widget.sh
+    
+    - name: Minify widget JS with terser
+      run: |
+        WIDGET_ASSET_VERSION=$(cat WIDGET_VERSION_CANARY 2>/dev/null | tr -d '[:space:]')
+        if [ -z "$WIDGET_ASSET_VERSION" ]; then
+          WIDGET_ASSET_VERSION=$(cat WIDGET_VERSION | tr -d '[:space:]')
+        fi
+        WIDGET_JS="public/canary/zerohassle-chat-widget.${WIDGET_ASSET_VERSION}.js"
+        if [ -f "$WIDGET_JS" ]; then
+          BEFORE=$(wc -c < "$WIDGET_JS")
+          npx terser "$WIDGET_JS" -o "$WIDGET_JS" \
+            --ecma 2020 \
+            --compress passes=3,drop_console=true,pure_funcs=['console.log','console.debug','console.info'],unsafe_arrows=true,unsafe_methods=true,booleans=false,toplevel=true \
+            --mangle toplevel=true \
+            --format comments=false
+          AFTER=$(wc -c < "$WIDGET_JS")
+          SAVED=$((BEFORE - AFTER))
+          PERCENT=$((100 * SAVED / BEFORE))
+          GZ=$(gzip -9c "$WIDGET_JS" | wc -c)
+          BR=$(brotli -q 11 -c "$WIDGET_JS" | wc -c 2>/dev/null || echo "n/a")
+          echo "✅ Minified $WIDGET_JS"
+          echo "   Raw:    ${BEFORE} → ${AFTER} bytes (saved ${SAVED}, ${PERCENT}%)"
+          echo "   gzip:   ${GZ} bytes (on-the-wire)"
+          echo "   brotli: ${BR} bytes (on-the-wire)"
+        else
+          echo "⚠️ Widget JS not found at $WIDGET_JS"
+        fi
+    
+    - name: Check for changes
+      id: git-check
+      continue-on-error: true
+      run: |
+        git diff --exit-code public/canary || echo "changed=true" >> $GITHUB_OUTPUT
+    
+    - name: Commit and push build results
+      if: steps.git-check.outputs.changed == 'true'
+      run: |
+        git config --local user.email "github-actions[bot]@users.noreply.github.com"
+        git config --local user.name "github-actions[bot]"
+        git add public/canary
+        git commit -n -m "chore: update canary widget [skip ci]" public/canary
+        git push
+    
+    - name: No changes detected
+      if: steps.git-check.outputs.changed != 'true'
+      run: echo "No changes in canary build output"

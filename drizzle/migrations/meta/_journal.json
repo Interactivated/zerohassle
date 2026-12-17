@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1797014470239,
+      "tag": "0000_tenant_schedule_whitelabel_idempotency",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797020629886,
+      "tag": "0001_brand_disclosure_draft_delta",
+      "breakpoints": true
+    }
+  ]
+}

@@ -1,0 +1,168 @@
+project_id = "your-project-ref"
+
+[functions.ai-chat]
+verify_jwt = true
+
+[functions.send-contact-email]
+verify_jwt = true
+
+[functions.send-chat-summary]
+verify_jwt = true
+
+[functions.get-widget-config]
+verify_jwt = false
+
+[functions.parse-csv]
+verify_jwt = true
+
+[functions.request-human-support]
+verify_jwt = true
+
+[functions.create-conversation]
+verify_jwt = true
+
+[functions.join-support-session]
+verify_jwt = true
+
+[functions.resolve-support-session]
+verify_jwt = true
+
+[functions.widget-get-messages]
+verify_jwt = false
+
+[functions.widget-send-message]
+verify_jwt = false
+
+[functions.widget-websocket]
+verify_jwt = false
+[functions.agent-ai-analysis]
+verify_jwt = true
+
+[functions.chat-analytics]
+verify_jwt = true
+
+[functions.get-support-tickets]
+verify_jwt = true
+
+[functions.get-ticket-detail]
+verify_jwt = true
+
+[functions.create-support-ticket]
+verify_jwt = true
+
+[functions.update-support-ticket]
+verify_jwt = true
+
+[functions.send-ticket-message]
+verify_jwt = true
+
+[functions.send-ticket-email]
+verify_jwt = true
+[functions.send-ticket-notification]
+verify_jwt = true
+[functions.assign-ticket]
+verify_jwt = true
+[functions.get-widget-agents]
+verify_jwt = true
+
+[functions.send-ticket-otp]
+verify_jwt = true
+
+[functions.verify-ticket-otp]
+verify_jwt = true
+[functions.send-agent-invitation]
+verify_jwt = true
+[functions.send-welcome-email]
+verify_jwt = true
+[functions.check-trial-expiration]
+verify_jwt = false
+
+[functions.get-vapid-public-key]
+verify_jwt = true
+
+[functions.send-push-notification]
+verify_jwt = true
+[functions.export-user-data]
+verify_jwt = true
+[functions.delete-user-data]
+verify_jwt = true
+[functions.enforce-data-retention]
+verify_jwt = true
+[functions.admin-test-actions]
+verify_jwt = true
+
+[functions.get-test-mode]
+verify_jwt = true
+
+[functions.promote-widget-to-stable]
+verify_jwt = true
+[functions.sign-visitor-session]
+verify_jwt = false
+
+[functions.get-signed-attachment-url]
+verify_jwt = true
+
+[functions.notify-agents-twilio]
+verify_jwt = true
+[functions.send-twilio-notification]
+verify_jwt = true
+[functions.validate-ai-api-key]
+verify_jwt = true
+
+[functions.sync-gemini-cache]
+verify_jwt = true
+
+[functions.regenerate-embeddings]
+verify_jwt = false
+
+[functions.refresh-gemini-caches]
+verify_jwt = false
+
+[[cron.jobs]]
+name = "sync-google-drive-hourly"
+schedule = "0 * * * *"
+http_method = "POST"
+function = "sync-google-drive"
+
+[[cron.jobs]]
+name = "check-trial-expiration-daily"
+schedule = "0 2 * * *"
+http_method = "POST"
+function = "check-trial-expiration"
+
+[[cron.jobs]]
+name = "send-daily-recap-6pm-cet"
+schedule = "0 17 * * *"
+http_method = "POST"
+function = "send-daily-recap"
+
+[[cron.jobs]]
+name = "enforce-data-retention-daily"
+schedule = "0 3 * * *"
+http_method = "POST"
+function = "enforce-data-retention"
+
+[[cron.jobs]]
+name = "deletion-reminder-daily"
+schedule = "0 9 * * *"
+http_method = "POST"
+function = "delete-user-data"
+body = '{"action": "send-reminders"}'
+
+[[cron.jobs]]
+name = "refresh-gemini-caches-hourly"
+schedule = "*/30 * * * *"
+http_method = "POST"
+function = "refresh-gemini-caches"
+
+[functions.sync-ecommerce-feed]
+verify_jwt = true
+
+[functions.send-renewal-reminder]
+verify_jwt = false
+
+[[cron.jobs]]
+name = "send-renewal-reminder-daily"
+schedule = "0 8 * * *"
+http_method = "POST"
+function = "send-renewal-reminder"

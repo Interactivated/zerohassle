@@ -1,0 +1,230 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
+All colors MUST be HSL.
+*/
+
+@layer base {
+  /* Text selection highlight colors */
+  ::selection {
+    background-color: hsl(258 90% 66% / 0.3);
+    color: hsl(230 25% 10%);
+  }
+
+  :root {
+    --background: 240 10% 98%;
+    --foreground: 230 25% 10%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 230 25% 10%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 230 25% 10%;
+
+    --primary: 258 90% 66%;
+    --primary-foreground: 0 0% 100%;
+    --primary-glow: 258 90% 76%;
+
+    --secondary: 240 5% 96%;
+    --secondary-foreground: 230 25% 10%;
+
+    --muted: 240 5% 96%;
+    --muted-foreground: 230 10% 50%;
+
+    --accent: 199 89% 48%;
+    --accent-foreground: 0 0% 100%;
+    --accent-glow: 199 89% 58%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 240 6% 90%;
+    --input: 240 6% 90%;
+    --ring: 258 90% 66%;
+
+    --radius: 1rem;
+
+    /* Glassmorphism */
+    --glass-bg: 0 0% 100% / 0.7;
+    --glass-border: 240 6% 90% / 0.5;
+
+    /* Gradients */
+    --gradient-primary: linear-gradient(135deg, hsl(258 90% 66%) 0%, hsl(199 89% 48%) 100%);
+    --gradient-accent: linear-gradient(135deg, hsl(199 89% 48%) 0%, hsl(258 90% 66%) 100%);
+    --gradient-mesh: radial-gradient(at 0% 0%, hsl(258 90% 66% / 0.15) 0px, transparent 50%),
+                     radial-gradient(at 100% 0%, hsl(199 89% 48% / 0.12) 0px, transparent 50%),
+                     radial-gradient(at 100% 100%, hsl(258 90% 76% / 0.1) 0px, transparent 50%),
+                     radial-gradient(at 50% 50%, hsl(199 89% 58% / 0.08) 0px, transparent 50%);
+    --gradient-subtle: linear-gradient(180deg, hsl(240 10% 98%) 0%, hsl(240 10% 96%) 100%);
+
+    /* Shadows */
+    --shadow-sm: 0 1px 2px 0 hsl(230 25% 10% / 0.05);
+    --shadow-md: 0 4px 6px -1px hsl(230 25% 10% / 0.1), 0 2px 4px -1px hsl(230 25% 10% / 0.06);
+    --shadow-lg: 0 10px 25px -3px hsl(230 25% 10% / 0.1), 0 4px 6px -2px hsl(230 25% 10% / 0.05);
+    --shadow-xl: 0 20px 40px -4px hsl(230 25% 10% / 0.15), 0 8px 16px -4px hsl(230 25% 10% / 0.1);
+    --shadow-glow: 0 0 40px hsl(258 90% 66% / 0.3), 0 0 20px hsl(199 89% 48% / 0.2);
+    --shadow-glow-sm: 0 0 20px hsl(258 90% 66% / 0.2);
+
+    --sidebar-background: 0 0% 98%;
+    --sidebar-foreground: 240 5.3% 26.1%;
+    --sidebar-primary: 240 5.9% 10%;
+    --sidebar-primary-foreground: 0 0% 98%;
+    --sidebar-accent: 240 4.8% 95.9%;
+    --sidebar-accent-foreground: 240 5.9% 10%;
+    --sidebar-border: 220 13% 91%;
+    --sidebar-ring: 258 90% 66%;
+  }
+
+  .dark ::selection {
+    background-color: hsl(258 90% 70% / 0.4);
+    color: hsl(240 10% 96%);
+  }
+
+  .dark {
+    --background: 230 35% 6%;
+    --foreground: 240 10% 96%;
+
+    --card: 230 30% 10%;
+    --card-foreground: 240 10% 96%;
+
+    --popover: 230 30% 10%;
+    --popover-foreground: 240 10% 96%;
+
+    --primary: 258 90% 70%;
+    --primary-foreground: 230 35% 6%;
+    --primary-glow: 258 90% 80%;
+
+    --secondary: 230 20% 16%;
+    --secondary-foreground: 240 10% 96%;
+
+    --muted: 230 20% 16%;
+    --muted-foreground: 240 10% 65%;
+
+    --accent: 199 89% 52%;
+    --accent-foreground: 230 35% 6%;
+    --accent-glow: 199 89% 62%;
+
+    --destructive: 0 62% 50%;
+    --destructive-foreground: 240 10% 96%;
+
+    --border: 230 20% 20%;
+    --input: 230 20% 20%;
+    --ring: 258 90% 70%;
+
+    /* Glassmorphism */
+    --glass-bg: 230 30% 10% / 0.6;
+    --glass-border: 240 10% 96% / 0.1;
+
+    --gradient-primary: linear-gradient(135deg, hsl(258 90% 70%) 0%, hsl(199 89% 52%) 100%);
+    --gradient-accent: linear-gradient(135deg, hsl(199 89% 52%) 0%, hsl(258 90% 70%) 100%);
+    --gradient-mesh: radial-gradient(at 0% 0%, hsl(258 90% 70% / 0.2) 0px, transparent 50%),
+                     radial-gradient(at 100% 0%, hsl(199 89% 52% / 0.15) 0px, transparent 50%),
+                     radial-gradient(at 100% 100%, hsl(258 90% 80% / 0.12) 0px, transparent 50%),
+                     radial-gradient(at 50% 50%, hsl(199 89% 62% / 0.1) 0px, transparent 50%);
+    --gradient-subtle: linear-gradient(180deg, hsl(230 35% 6%) 0%, hsl(230 30% 8%) 100%);
+
+    --shadow-sm: 0 1px 2px 0 hsl(0 0% 0% / 0.3);
+    --shadow-md: 0 4px 6px -1px hsl(0 0% 0% / 0.4), 0 2px 4px -1px hsl(0 0% 0% / 0.3);
+    --shadow-lg: 0 10px 25px -3px hsl(0 0% 0% / 0.5), 0 4px 6px -2px hsl(0 0% 0% / 0.4);
+    --shadow-xl: 0 20px 40px -4px hsl(0 0% 0% / 0.6), 0 8px 16px -4px hsl(0 0% 0% / 0.5);
+    --shadow-glow: 0 0 40px hsl(258 90% 70% / 0.4), 0 0 20px hsl(199 89% 52% / 0.3);
+    --shadow-glow-sm: 0 0 20px hsl(258 90% 70% / 0.3);
+
+    --sidebar-background: 240 5.9% 10%;
+    --sidebar-foreground: 240 4.8% 95.9%;
+    --sidebar-primary: 258 90% 70%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 240 3.7% 15.9%;
+    --sidebar-accent-foreground: 240 4.8% 95.9%;
+    --sidebar-border: 240 3.7% 15.9%;
+    --sidebar-ring: 258 90% 70%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  /* Prevent CLS on root element - avoid contain: layout which breaks fixed positioning */
+  #root {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans;
+    font-family: 'Inter', 'Inter Fallback', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    /* Prevent CLS from font loading */
+    text-rendering: optimizeSpeed;
+    font-synthesis: none;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    /* Establish consistent text sizing to prevent CLS */
+    font-size: 16px;
+    line-height: 1.5;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: 'Syne', 'Syne Fallback', 'Inter', sans-serif;
+  }
+
+  /* Content visibility for performance - exclude hero section */
+  section:not(:first-of-type) {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 600px;
+  }
+}
+
+@layer utilities {
+  .gradient-primary {
+    background: var(--gradient-primary);
+  }
+
+  .gradient-accent {
+    background: var(--gradient-accent);
+  }
+
+  .gradient-mesh {
+    background: var(--gradient-mesh);
+  }
+
+  .gradient-subtle {
+    background: var(--gradient-subtle);
+  }
+
+  .shadow-glow {
+    box-shadow: var(--shadow-glow);
+  }
+
+  .shadow-glow-sm {
+    box-shadow: var(--shadow-glow-sm);
+  }
+
+  .text-gradient {
+    @apply bg-clip-text text-transparent;
+    background-image: var(--gradient-accent);
+  }
+
+  .glass {
+    background: hsl(var(--glass-bg));
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid hsl(var(--glass-border));
+  }
+
+  .glass-strong {
+    background: hsl(var(--glass-bg));
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid hsl(var(--glass-border));
+  }
+}

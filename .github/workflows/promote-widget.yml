@@ -1,0 +1,83 @@
+name: Promote Widget to Stable
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "promote" to confirm promoting canary to stable'
+        required: true
+        default: ''
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    if: github.event.inputs.confirm == 'promote'
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        token: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Resolve canary asset version
+      id: ver
+      run: |
+        if [ ! -f WIDGET_VERSION_CANARY ]; then
+          echo "❌ WIDGET_VERSION_CANARY file missing"
+          exit 1
+        fi
+        V=$(cat WIDGET_VERSION_CANARY | tr -d '[:space:]')
+        if [ -z "$V" ]; then
+          echo "❌ WIDGET_VERSION_CANARY is empty"
+          exit 1
+        fi
+        echo "version=$V" >> $GITHUB_OUTPUT
+        echo "Canary asset version: $V"
+
+    - name: Check canary artifacts exist
+      run: |
+        V="${{ steps.ver.outputs.version }}"
+        if [ ! -f "public/canary/zerohassle-chat-widget.${V}.js" ]; then
+          echo "❌ Canary widget not found at public/canary/zerohassle-chat-widget.${V}.js"
+          echo "   Run the Build Widget action first."
+          exit 1
+        fi
+
+    - name: Promote canary to stable
+      run: |
+        V="${{ steps.ver.outputs.version }}"
+        cp "public/canary/zerohassle-chat-widget.${V}.js" "public/live/zerohassle-chat-widget.${V}.js"
+        echo "✓ Copied zerohassle-chat-widget.${V}.js"
+        if [ -f "public/canary/zerohassle-chat-widget.${V}.css" ]; then
+          cp "public/canary/zerohassle-chat-widget.${V}.css" "public/live/zerohassle-chat-widget.${V}.css"
+          echo "✓ Copied zerohassle-chat-widget.${V}.css"
+        fi
+        # Sync per-channel version file so future stable builds use this filename
+        echo "$V" > WIDGET_VERSION_LIVE
+        echo "✓ Updated WIDGET_VERSION_LIVE → $V"
+
+        # Bump WIDGET_ASSET_VERSION_LIVE in both loader copies so stable customers
+        # actually request the newly promoted file.
+        for LOADER in public/chat-widget-loader.js public/live/chat-widget-loader.js; do
+          if [ -f "$LOADER" ]; then
+            sed -i -E "s/(WIDGET_ASSET_VERSION_LIVE\s*=\s*\")[^\"]+(\")/\1${V}\2/" "$LOADER"
+            echo "✓ Updated WIDGET_ASSET_VERSION_LIVE in $LOADER"
+          fi
+        done
+
+    - name: Commit and push
+      run: |
+        git config --local user.email "github-actions[bot]@users.noreply.github.com"
+        git config --local user.name "github-actions[bot]"
+        git add public/live WIDGET_VERSION_LIVE public/chat-widget-loader.js public/live/chat-widget-loader.js
+        git diff --staged --quiet || git commit -m "chore: promote widget ${{ steps.ver.outputs.version }} from canary to stable [skip ci]"
+        git push
+
+  reject:
+    runs-on: ubuntu-latest
+    if: github.event.inputs.confirm != 'promote'
+    steps:
+    - name: Promotion cancelled
+      run: |
+        echo "❌ Promotion cancelled. Type 'promote' to confirm."
+        exit 1

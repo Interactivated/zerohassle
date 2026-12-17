@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>ZeroHassle Chat Widget Demo</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+      line-height: 1.6;
+      color: #333;
+    }
+    
+    .hero {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      padding: 80px 20px;
+      text-align: center;
+    }
+    
+    .hero h1 {
+      font-size: 3rem;
+      margin-bottom: 1rem;
+    }
+    
+    .hero p {
+      font-size: 1.2rem;
+      opacity: 0.9;
+    }
+    
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 60px 20px;
+    }
+    
+    .section {
+      margin-bottom: 60px;
+    }
+    
+    .section h2 {
+      font-size: 2rem;
+      margin-bottom: 1.5rem;
+      color: #2d3748;
+    }
+    
+    .code-block {
+      background: #1e293b;
+      color: #e2e8f0;
+      padding: 20px;
+      border-radius: 8px;
+      overflow-x: auto;
+      margin: 20px 0;
+      font-family: 'Courier New', monospace;
+      font-size: 0.9rem;
+    }
+    
+    .code-block code {
+      display: block;
+      white-space: pre;
+    }
+    
+    .feature-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 30px;
+      margin-top: 30px;
+    }
+    
+    .feature-card {
+      padding: 30px;
+      border: 2px solid #e2e8f0;
+      border-radius: 12px;
+      transition: transform 0.2s, box-shadow 0.2s;
+    }
+    
+    .feature-card:hover {
+      transform: translateY(-4px);
+      box-shadow: 0 12px 24px rgba(0,0,0,0.1);
+    }
+    
+    .feature-card h3 {
+      font-size: 1.3rem;
+      margin-bottom: 0.5rem;
+      color: #667eea;
+    }
+    
+    .config-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 20px;
+    }
+    
+    .config-table th,
+    .config-table td {
+      padding: 12px;
+      text-align: left;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    
+    .config-table th {
+      background: #f7fafc;
+      font-weight: 600;
+      color: #2d3748;
+    }
+    
+    .config-table code {
+      background: #f1f5f9;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 0.85rem;
+      color: #e11d48;
+    }
+    
+    .try-button {
+      display: inline-block;
+      background: #667eea;
+      color: white;
+      padding: 12px 30px;
+      border-radius: 8px;
+      text-decoration: none;
+      font-weight: 600;
+      margin-top: 20px;
+      transition: background 0.2s;
+    }
+    
+    .try-button:hover {
+      background: #5568d3;
+    }
+    
+    footer {
+      background: #1e293b;
+      color: white;
+      text-align: center;
+      padding: 40px 20px;
+      margin-top: 80px;
+    }
+  </style>
+</head>
+<body>
+  <div class="hero">
+    <h1>🚀 ZeroHassle Chat Widget</h1>
+    <p>Embeddable AI-powered chat for any website</p>
+  </div>
+
+  <div class="container">
+    <!-- Quick Start Section -->
+    <section class="section">
+      <h2>⚡ Quick Start</h2>
+      <p>Add the chat widget to any website with a single script tag - no configuration needed:</p>
+      
+      <div class="code-block"><code>&lt;script src="https://your-domain.example/chat-widget-loader.js" async&gt;&lt;/script&gt;</code></div>
+
+      <p><strong>That's it!</strong> The chat widget will appear on your site with settings managed centrally by ZeroHassle. No API keys, no configuration - just one line of code.</p>
+      
+      <p style="margin-top: 20px; padding: 15px; background: #f0f9ff; border-left: 4px solid #667eea; border-radius: 4px;">
+        <strong>🎉 New Centralized Configuration:</strong> All widget settings (colors, position, greeting, etc.) are now managed from your ZeroHassle dashboard. Update them anytime without touching client websites!
+      </p>
+
+      <p style="margin-top: 15px; padding: 15px; background: #fef3c7; border-left: 4px solid #f59e0b; border-radius: 4px;">
+        <strong>🛡️ IP Whitelisting Required:</strong> For security, only whitelisted IPs and domains can use the widget. Contact ZeroHassle to get your domain/IP added to the whitelist. This prevents unauthorized use and protects your API usage.
+      </p>
+    </section>
+
+    <!-- Features Section -->
+    <section class="section">
+      <h2>✨ Features</h2>
+      <div class="feature-grid">
+        <div class="feature-card">
+          <h3>🎨 Customizable</h3>
+          <p>Match your brand with custom colors, positioning, and greeting messages.</p>
+        </div>
+        <div class="feature-card">
+          <h3>🤖 AI-Powered</h3>
+          <p>Intelligent responses powered by advanced language models.</p>
+        </div>
+        <div class="feature-card">
+          <h3>📧 Email Summaries</h3>
+          <p>Users can request chat summaries sent to their email.</p>
+        </div>
+        <div class="feature-card">
+          <h3>🛡️ IP Whitelisting</h3>
+          <p>Secure access control - only approved domains/IPs can use the widget.</p>
+        </div>
+        <div class="feature-card">
+          <h3>🔒 Secure</h3>
+          <p>Built on Supabase with proper authentication and data protection.</p>
+        </div>
+        <div class="feature-card">
+          <h3>📱 Responsive</h3>
+          <p>Works perfectly on desktop, tablet, and mobile devices.</p>
+        </div>
+        <div class="feature-card">
+          <h3>⚡ Fast Loading</h3>
+          <p>Lightweight bundle with async loading for optimal performance.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Configuration Section -->
+    <section class="section">
+      <h2>⚙️ Centralized Configuration</h2>
+      <p>All widget settings are managed from your ZeroHassle dashboard:</p>
+      
+      <table class="config-table">
+        <thead>
+          <tr>
+            <th>Setting</th>
+            <th>Type</th>
+            <th>Default</th>
+            <th>Description</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>domain</code></td>
+            <td>string</td>
+            <td>-</td>
+            <td>Client's website domain (auto-detected)</td>
+          </tr>
+          <tr>
+            <td><code>primary_color</code></td>
+            <td>string</td>
+            <td>#F58220</td>
+            <td>Widget brand color (hex format)</td>
+          </tr>
+          <tr>
+            <td><code>position</code></td>
+            <td>string</td>
+            <td>bottom-right</td>
+            <td>Widget position: bottom-right, bottom-left, top-right, top-left</td>
+          </tr>
+          <tr>
+            <td><code>greeting</code></td>
+            <td>string</td>
+            <td>Default greeting</td>
+            <td>Custom welcome message</td>
+          </tr>
+          <tr>
+            <td><code>auto_open</code></td>
+            <td>boolean</td>
+            <td>false</td>
+            <td>Auto-open chat on page load</td>
+          </tr>
+          <tr>
+            <td><code>open_delay</code></td>
+            <td>number</td>
+            <td>0</td>
+            <td>Delay before auto-opening (milliseconds)</td>
+          </tr>
+          <tr>
+            <td><code>enabled</code></td>
+            <td>boolean</td>
+            <td>true</td>
+            <td>Enable/disable widget for this domain</td>
+          </tr>
+        </tbody>
+      </table>
+      
+      <p style="margin-top: 20px; padding: 15px; background: #f0fdf4; border-left: 4px solid #10b981; border-radius: 4px;">
+        <strong>✨ Benefits:</strong> Update colors, greetings, or positions for any client instantly - no code changes needed on their site!
+      </p>
+    </section>
+
+    <!-- Advanced Examples Section -->
+    <section class="section">
+      <h2>🎯 Integration Examples</h2>
+      
+      <h3 style="margin-top: 30px;">Standard Integration</h3>
+      <p>Most common use case - just add the script:</p>
+      <div class="code-block"><code>&lt;script src="https://your-domain.example/chat-widget-loader.js" async&gt;&lt;/script&gt;</code></div>
+
+      <h3 style="margin-top: 30px;">WordPress Integration</h3>
+      <p>Add to your theme's footer.php or use a plugin like "Insert Headers and Footers":</p>
+      <div class="code-block"><code>&lt;script src="https://your-domain.example/chat-widget-loader.js" async&gt;&lt;/script&gt;</code></div>
+
+      <h3 style="margin-top: 30px;">React/Next.js Integration</h3>
+      <p>Add to your _app.js or layout component:</p>
+      <div class="code-block"><code>useEffect(() => {
+  const script = document.createElement('script');
+  script.src = 'https://your-domain.example/chat-widget-loader.js';
+  script.async = true;
+  document.body.appendChild(script);
+}, []);</code></div>
+
+      <h3 style="margin-top: 30px;">Shopify Integration</h3>
+      <p>Add to your theme.liquid file before the closing &lt;/body&gt; tag:</p>
+      <div class="code-block"><code>&lt;script src="https://your-domain.example/chat-widget-loader.js" async&gt;&lt;/script&gt;</code></div>
+
+      <h3 style="margin-top: 30px;">Magento 2 Integration (CMS Static Block + Layout Update)</h3>
+      <p>The recommended approach for Magento 2 is to create a <strong>CMS Static Block</strong> containing the widget script, then use a <strong>Layout Update</strong> to inject it on all pages automatically.</p>
+
+      <p style="margin-top: 15px;"><strong>Step 1: Create a CMS Static Block</strong></p>
+      <ol style="margin-left: 20px; margin-top: 10px; line-height: 2;">
+        <li>Go to <strong>Content → Blocks</strong> in the Magento Admin Panel.</li>
+        <li>Click <strong>"Add New Block"</strong>.</li>
+        <li>Set <strong>Block Title</strong> to <code>ZeroHassle AI Chat Widget</code>.</li>
+        <li>Set <strong>Identifier</strong> to <code>zerohassle_chat_widget</code>.</li>
+        <li>Set <strong>Store View</strong> to <code>All Store Views</code> (or select specific stores).</li>
+        <li>In the <strong>Content</strong> editor, switch to <strong>HTML/Source mode</strong> and paste:</li>
+      </ol>
+      <div class="code-block"><code>&lt;script src="https://your-domain.example/chat-widget-loader.js" async&gt;&lt;/script&gt;</code></div>
+      <ol style="margin-left: 20px; margin-top: 10px;" start="7">
+        <li>Click <strong>"Save Block"</strong>.</li>
+      </ol>
+
+      <p style="margin-top: 20px;"><strong>Step 2: Add a Layout Update to display on All Pages</strong></p>
+      <ol style="margin-left: 20px; margin-top: 10px; line-height: 2;">
+        <li>Go to <strong>Content → Widgets</strong>.</li>
+        <li>Click <strong>"Add Widget"</strong>.</li>
+        <li>Set <strong>Type</strong> to <code>CMS Static Block</code> and choose your <strong>Design Theme</strong>, then click <strong>"Continue"</strong>.</li>
+        <li>Under <strong>Storefront Properties</strong>:
+          <ul style="margin-left: 20px; margin-top: 5px;">
+            <li><strong>Widget Title:</strong> <code>ZeroHassle Chat Widget</code></li>
+            <li><strong>Assign to Store Views:</strong> <code>All Store Views</code></li>
+          </ul>
+        </li>
+        <li>Under <strong>Layout Updates</strong>, click <strong>"Add Layout Update"</strong>:
+          <ul style="margin-left: 20px; margin-top: 5px;">
+            <li><strong>Display on:</strong> <code>All Pages</code></li>
+            <li><strong>Container:</strong> <code>Before Body End</code></li>
+          </ul>
+        </li>
+        <li>Under <strong>Widget Options</strong>, select the <code>ZeroHassle AI Chat Widget</code> block you created in Step 1.</li>
+        <li>Click <strong>"Save"</strong>.</li>
+      </ol>
+
+      <p style="margin-top: 15px; padding: 15px; background: #f0f9ff; border-left: 4px solid #667eea; border-radius: 4px;">
+        <strong>💡 Tip:</strong> Choosing <code>Before Body End</code> as the container ensures the widget loads after all page content, maximizing performance. The <code>Display on = All Pages</code> setting applies the widget globally — no need to edit individual CMS pages or templates.
+      </p>
+
+      <p style="margin-top: 10px; padding: 15px; background: #fef3c7; border-left: 4px solid #f59e0b; border-radius: 4px;">
+        <strong>⚠️ Important:</strong> After saving, flush your Magento cache (<strong>System → Cache Management → Flush Magento Cache</strong>) for the widget to appear on the storefront.
+      </p>
+
+      <p style="margin-top: 15px;"><strong>Alternative: Direct XML Layout (for developers)</strong></p>
+      <p>If you prefer editing XML layout files, add the following to your theme's <code>default.xml</code>:</p>
+      <div class="code-block"><code>&lt;!-- app/design/frontend/[Vendor]/[Theme]/Magento_Theme/layout/default.xml --&gt;
+&lt;page xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:noNamespaceSchemaLocation="urn:magento:framework:View/Layout/etc/page_configuration.xsd"&gt;
+    &lt;body&gt;
+        &lt;referenceContainer name="before.body.end"&gt;
+            &lt;block class="Magento\Cms\Block\Block" name="zerohassle.chat.widget"&gt;
+                &lt;arguments&gt;
+                    &lt;argument name="block_id" xsi:type="string"&gt;zerohassle_chat_widget&lt;/argument&gt;
+                &lt;/arguments&gt;
+            &lt;/block&gt;
+        &lt;/referenceContainer&gt;
+    &lt;/body&gt;
+&lt;/page&gt;</code></div>
+    </section>
+
+    <!-- Browser Support -->
+    <section class="section">
+      <h2>🌐 Browser Support</h2>
+      <p>The widget works on all modern browsers:</p>
+      <ul style="margin-left: 20px; margin-top: 10px;">
+        <li>✅ Chrome (latest 2 versions)</li>
+        <li>✅ Firefox (latest 2 versions)</li>
+        <li>✅ Safari (latest 2 versions)</li>
+        <li>✅ Edge (latest 2 versions)</li>
+        <li>✅ Mobile Safari (iOS)</li>
+        <li>✅ Chrome Mobile (Android)</li>
+      </ul>
+    </section>
+
+    <!-- Call to Action -->
+    <section class="section" style="text-align: center;">
+      <h2>Ready to Get Started?</h2>
+      <p style="font-size: 1.1rem; margin-bottom: 10px;">Look at the bottom-right corner of this page!</p>
+      <p style="color: #666;">The widget is already running on this demo page. Try it out!</p>
+    </section>
+  </div>
+
+  <footer>
+    <p>&copy; 2025 ZeroHassle. Built with ❤️ using React + Supabase</p>
+    <p style="margin-top: 10px; opacity: 0.8;">Questions? Chat with us using the widget! →</p>
+  </footer>
+
+  <!-- Widget Integration Example -->
+  <script src="/chat-widget-loader.js" data-zerohassle-widget async></script>
+</body>
+</html>
