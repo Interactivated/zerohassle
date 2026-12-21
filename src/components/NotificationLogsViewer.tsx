@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import type { Json } from "@/integrations/supabase/types";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -45,10 +46,10 @@ interface NotificationLog {
   subject: string | null;
   body: string | null;
   provider: string;
-  provider_response: any;
+  provider_response: Json;
   success: boolean;
   error_message: string | null;
-  metadata: any;
+  metadata: Json;
 }
 
 export const NotificationLogsViewer = () => {
@@ -62,7 +63,7 @@ export const NotificationLogsViewer = () => {
   const fetchLogs = async () => {
     setLoading(true);
     try {
-      let query = supabase
+      const query = supabase
         .from("notification_logs")
         .select("*")
         .order("created_at", { ascending: false })
@@ -71,7 +72,7 @@ export const NotificationLogsViewer = () => {
       const { data, error } = await query;
 
       if (error) throw error;
-      setLogs(data || []);
+      setLogs((data || []).map((log) => ({ ...log, provider: log.provider ?? "" })));
     } catch (error) {
       console.error("[NotificationLogsViewer] Error fetching logs:", error);
     } finally {

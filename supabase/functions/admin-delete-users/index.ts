@@ -3,11 +3,11 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.4";
 import { adminCorsHeaders, handleCorsPreflightRequest, corsResponse, corsErrorResponse, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP } from "../_shared/cors.ts";
 import { requireAdminAuth } from "../_shared/auth.ts";
 
-function validateUserIds(userIds: any): boolean {
+function validateUserIds(userIds: unknown): userIds is string[] {
   return Array.isArray(userIds) && 
          userIds.length > 0 && 
          userIds.length <= 100 && // Reasonable batch limit
-         userIds.every((id: any) => typeof id === 'string' && id.length > 0);
+         userIds.every((id: unknown) => typeof id === 'string' && id.length > 0);
 }
 
 serve(async (req) => {

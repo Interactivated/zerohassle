@@ -3,12 +3,13 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.7.1";
 import { adminCorsHeaders, handleCorsPreflightRequest, corsResponse, corsErrorResponse, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP } from "../_shared/cors.ts";
 import { requireAuth } from "../_shared/auth.ts";
 import { sanitizePlainText, stripPromptInjection } from "../_shared/validation.ts";
+import { findInaccessibleWidgets } from "../_shared/security.ts";
 
-function validateConversationIds(ids: any): boolean {
+function validateConversationIds(ids: unknown): ids is string[] {
   return Array.isArray(ids) && 
          ids.length > 0 && 
          ids.length <= 50 && // Reasonable limit
-         ids.every((id: any) => typeof id === 'string' && id.length > 0);
+         ids.every((id: unknown) => typeof id === 'string' && id.length > 0);
 }
 
 function validateAnalysisType(type: string): boolean {
@@ -82,6 +83,20 @@ serve(async (req) => {
       .select('id, widget_id, source_domain')
       .in('id', conversationIds);
 
+    // Tenant check: every selected conversation must belong to a widget this
+    // user works on (owner, agent, assigned user) or the user is an admin.
+    // One foreign conversation refuses the whole request, before any message
+    // is read or sent to the AI.
+    const deniedWidgets = await findInaccessibleWidgets(
+      serviceClient,
+      user.id,
+      (convRows || []).map((c: { widget_id: string | null }) => c.widget_id),
+    );
+    if (deniedWidgets.length > 0) {
+      console.warn('[chat-analytics] Access denied', { userId: user.id, deniedWidgets: deniedWidgets.length });
+      return corsErrorResponse('You do not have access to one or more of the selected conversations', 403, adminCorsHeaders);
+    }
+
     const normalize = (d: string | null | undefined) =>
       (d || '').toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, '');
 
@@ -111,7 +126,7 @@ serve(async (req) => {
 
     // Fetch all messages from allowlisted conversations only.
     // Use serviceClient (service role) — authorization was already enforced
-    // upstream by requireAuth + the per-widget allowlist check. Using the
+    // upstream by requireAuth + the per-widget access and allowlist checks. Using the
     // anon-key client here would run under RLS as anonymous and return 0 rows.
     const { data: messages, error: messagesError } = await serviceClient
       .from('chat_messages')

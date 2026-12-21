@@ -2,23 +2,25 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.74.0";
 import { adminCorsHeaders, handleCorsPreflightRequest, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP, corsResponse, corsErrorResponse } from "../_shared/cors.ts";
 import { sanitizePlainText } from "../_shared/validation.ts";
+import { authorizeSocketSubscription, legacyWidgetCompatEnabled } from "../_shared/visitor-session.ts";
+import { table, rpc, type DbRpcClient, type Row } from "../_shared/types.ts";
 
 // Cache for agent names and avatars to avoid repeated DB lookups
 const agentCache: Map<string, { name: string; avatar_url: string | null }> = new Map();
 
 // Helper function to fetch agent info
-async function getAgentInfo(supabase: any, agentUserId: string): Promise<{ name: string; avatar_url: string | null }> {
+async function getAgentInfo(supabase: DbRpcClient, agentUserId: string): Promise<{ name: string; avatar_url: string | null }> {
   // Check cache first
   if (agentCache.has(agentUserId)) {
     return agentCache.get(agentUserId)!;
   }
   
   // Try support_agents table first
-  const { data: supportAgent } = await supabase
-    .from('support_agents')
+  const { data } = await table(supabase, 'support_agents')
     .select('name, avatar_url')
     .eq('user_id', agentUserId)
     .maybeSingle();
+  const supportAgent = data as { name: string | null; avatar_url: string | null } | null;
   
   if (supportAgent?.name) {
     const info = { name: supportAgent.name, avatar_url: supportAgent.avatar_url };
@@ -27,16 +29,16 @@ async function getAgentInfo(supabase: any, agentUserId: string): Promise<{ name:
   }
   
   // Fallback to RPC function
-  const { data: agentName } = await supabase.rpc('get_agent_name', { agent_id: agentUserId });
-  const info = { name: agentName || 'Support Agent', avatar_url: null };
+  const { data: agentName } = await rpc(supabase, 'get_agent_name', { agent_id: agentUserId });
+  const info = { name: typeof agentName === 'string' && agentName ? agentName : 'Support Agent', avatar_url: null };
   agentCache.set(agentUserId, info);
   return info;
 }
 
 // Helper to enrich messages with agent info
-async function enrichMessagesWithAgentInfo(supabase: any, messages: any[]): Promise<any[]> {
+async function enrichMessagesWithAgentInfo(supabase: DbRpcClient, messages: Row[]): Promise<Row[]> {
   const enriched = await Promise.all(messages.map(async (msg) => {
-    if (msg.agent_user_id) {
+    if (typeof msg.agent_user_id === 'string' && msg.agent_user_id) {
       const agentInfo = await getAgentInfo(supabase, msg.agent_user_id);
       return {
         ...msg,
@@ -72,7 +74,7 @@ serve(async (req) => {
   const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
   let conversationId: string | null = null;
-  let realtimeChannel: any = null;
+  let realtimeChannel: ReturnType<typeof supabase.channel> | null = null;
 
   socket.onopen = () => {
     console.log("[WebSocket] Client connected");
@@ -87,6 +89,27 @@ serve(async (req) => {
       if (message.type === "subscribe" && message.conversationId) {
         // Sanitize conversationId
         const sanitizedConversationId = sanitizePlainText(message.conversationId, 100);
+
+        // Only the visitor who owns the conversation may listen to it. The
+        // signed session token arrives in the subscribe message (browsers
+        // cannot set headers on WebSocket connections).
+        const { data: owner } = await supabase
+          .from('chat_conversations')
+          .select('visitor_session_id')
+          .eq('id', sanitizedConversationId)
+          .maybeSingle();
+        const allowed = owner !== null && await authorizeSocketSubscription(
+          message.sessionToken,
+          owner.visitor_session_id,
+          { secret: Deno.env.get('VISITOR_SESSION_SECRET'), legacyCompat: legacyWidgetCompatEnabled() },
+        );
+        if (!allowed) {
+          console.warn("[WebSocket] Subscription refused (redacted)");
+          socket.send(JSON.stringify({ type: "error", error: "Unauthorized" }));
+          socket.close(1008, "Unauthorized");
+          return;
+        }
+
         conversationId = sanitizedConversationId;
         console.log("[WebSocket] Subscribing to conversation (redacted)");
 
@@ -120,11 +143,11 @@ serve(async (req) => {
             },
             async (payload) => {
               console.log("[WebSocket] ✅ New message from DB received:", JSON.stringify(payload.new));
-              const newMsg = payload.new as any;
+              const newMsg = payload.new as Row;
               
               // Enrich with agent info if present
-              let enrichedMsg = { ...newMsg, agent_name: null, agent_avatar_url: null };
-              if (newMsg.agent_user_id) {
+              const enrichedMsg: Row = { ...newMsg, agent_name: null, agent_avatar_url: null };
+              if (typeof newMsg.agent_user_id === 'string' && newMsg.agent_user_id) {
                 const agentInfo = await getAgentInfo(supabase, newMsg.agent_user_id);
                 enrichedMsg.agent_name = agentInfo.name;
                 enrichedMsg.agent_avatar_url = agentInfo.avatar_url;
@@ -147,7 +170,7 @@ serve(async (req) => {
             },
             (payload) => {
               console.log("[WebSocket] Message update (read receipt):", payload.new);
-              const updatedMsg = payload.new as any;
+              const updatedMsg = payload.new as Row;
               if (updatedMsg.read_by_agent) {
                 socket.send(JSON.stringify({
                   type: "message_read",

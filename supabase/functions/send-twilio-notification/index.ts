@@ -1,7 +1,9 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.0";
 import { adminCorsHeaders, handleCorsPreflightRequest, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP } from "../_shared/cors.ts";
+import { isInternalServiceRequest } from "../_shared/internal-auth.ts";
 import { sanitizePlainText } from "../_shared/validation.ts";
+import { table, type DbClient } from "../_shared/types.ts";
 
 interface TwilioNotificationRequest {
   type: 'sms' | 'whatsapp';
@@ -15,7 +17,7 @@ interface TwilioNotificationRequest {
 
 // Helper to log notification attempts
 async function logNotification(
-  supabase: any,
+  supabase: DbClient,
   type: string,
   provider: string,
   success: boolean,
@@ -23,13 +25,13 @@ async function logNotification(
     recipientPhone?: string;
     widgetId?: string;
     body?: string;
-    providerResponse?: any;
+    providerResponse?: unknown;
     errorMessage?: string;
-    metadata?: any;
+    metadata?: unknown;
   }
 ) {
   try {
-    await supabase.from("notification_logs").insert({
+    await table(supabase, "notification_logs").insert({
       notification_type: type,
       provider: provider,
       success: success,
@@ -59,10 +61,8 @@ serve(async (req) => {
   }
 
   // SECURITY: Validate internal service-to-service authentication
-  const internalSecret = req.headers.get('x-internal-secret');
-  const expectedSecret = Deno.env.get('INTERNAL_SERVICE_SECRET');
-  
-  if (!expectedSecret || internalSecret !== expectedSecret) {
+  // (service role key as bearer token, or INTERNAL_SERVICE_SECRET; compared in constant time)
+  if (!(await isInternalServiceRequest(req))) {
     console.error('[send-twilio-notification] Unauthorized: invalid or missing internal secret');
     return new Response(
       JSON.stringify({ error: 'Unauthorized' }),

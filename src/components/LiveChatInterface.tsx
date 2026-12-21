@@ -1,4 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from "react";
+import type { Database } from "@/integrations/supabase/types";
+import type { RealtimeChannel } from "@supabase/supabase-js";
+import { getErrorMessage, isNonEmptyString } from "@/lib/errors";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,6 +29,23 @@ interface Message {
   attachment_size?: number;
 }
 
+type ChatMessageRow = Database["public"]["Tables"]["chat_messages"]["Row"];
+
+/** Database rows use null for "not set"; the chat UI works with undefined. */
+const toMessage = (row: ChatMessageRow, agentName?: string): Message => ({
+  id: row.id,
+  role: row.role,
+  content: row.content,
+  is_human_agent: row.is_human_agent ?? false,
+  agent_user_id: row.agent_user_id,
+  agent_name: agentName,
+  created_at: row.created_at,
+  attachment_url: row.attachment_url ?? undefined,
+  attachment_name: row.attachment_name ?? undefined,
+  attachment_type: row.attachment_type ?? undefined,
+  attachment_size: row.attachment_size ?? undefined,
+});
+
 interface LiveChatInterfaceProps {
   sessionId: string;
   conversationId: string;
@@ -35,6 +55,15 @@ interface LiveChatInterfaceProps {
   onTicketSelect?: (ticketId: string) => void;
   onConversationSelect?: (conversationId: string) => void;
   onReassign?: () => void;
+}
+
+/** A ticket linked to the conversation, as listed in the side panel. */
+interface RelatedTicket {
+  id: string;
+  ticket_number: string;
+  status: string;
+  subject: string;
+  created_at: string;
 }
 
 interface AssignableAgent {
@@ -60,7 +89,7 @@ export const LiveChatInterface = ({ sessionId, conversationId, widgetId, onResol
   const [sessionNotes, setSessionNotes] = useState("");
   const [savingNotes, setSavingNotes] = useState(false);
   const [relatedTicketsOpen, setRelatedTicketsOpen] = useState(false);
-  const [relatedTickets, setRelatedTickets] = useState<any[]>([]);
+  const [relatedTickets, setRelatedTickets] = useState<RelatedTicket[]>([]);
   const [assignedAgentName, setAssignedAgentName] = useState<string | null>(null);
   const [sessionStatus, setSessionStatus] = useState<string>("pending");
   const [otherChatsOpen, setOtherChatsOpen] = useState(false);
@@ -86,7 +115,7 @@ export const LiveChatInterface = ({ sessionId, conversationId, widgetId, onResol
   const scrollRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const presenceChannelRef = useRef<any>(null);
+  const presenceChannelRef = useRef<RealtimeChannel | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLElement | null>(null);
@@ -342,7 +371,7 @@ export const LiveChatInterface = ({ sessionId, conversationId, widgetId, onResol
     let { data: messages, error } = await runQuery();
 
     // Retry once on Postgres statement timeout (57014) – transient planner blowups
-    if (error && ((error as any).code === '57014' || /statement timeout/i.test(error.message || ''))) {
+    if (error && (error.code === '57014' || /statement timeout/i.test(error.message || ''))) {
       console.warn('[LiveChat] Statement timeout, retrying once...');
       ({ data: messages, error } = await runQuery());
     }
@@ -363,7 +392,7 @@ export const LiveChatInterface = ({ sessionId, conversationId, widgetId, onResol
     }
 
     // Fetch agent names for messages with agent_user_id
-    const agentUserIds = [...new Set(messages.filter(m => m.agent_user_id).map(m => m.agent_user_id))];
+    const agentUserIds = [...new Set(messages.map(m => m.agent_user_id).filter(isNonEmptyString))];
     
     if (agentUserIds.length > 0) {
       const { data: agents } = await supabase
@@ -373,16 +402,15 @@ export const LiveChatInterface = ({ sessionId, conversationId, widgetId, onResol
       
       const agentMap = new Map(agents?.map(a => [a.user_id, a.name]) || []);
       
-      const messagesWithNames = messages.map(msg => ({
-        ...msg,
-        agent_name: msg.agent_user_id ? agentMap.get(msg.agent_user_id) : undefined
-      }));
+      const messagesWithNames = messages.map(msg =>
+        toMessage(msg, msg.agent_user_id ? agentMap.get(msg.agent_user_id) : undefined)
+      );
       
       console.log('[LiveChat] Fetched', messagesWithNames.length, 'messages with agent names');
       setMessages(messagesWithNames);
     } else {
       console.log('[LiveChat] Fetched', messages.length, 'messages');
-      setMessages(messages);
+      setMessages(messages.map(msg => toMessage(msg)));
     }
   };
 
@@ -479,7 +507,7 @@ export const LiveChatInterface = ({ sessionId, conversationId, widgetId, onResol
         .eq('id', conversationId)
         .single();
 
-      if (convError || !currentConv?.visitor_session_id) {
+      if (convError || !currentConv?.visitor_session_id || !currentConv.widget_id) {
         console.log('[LiveChat] Could not get visitor_session_id for other chats');
         return;
       }
@@ -518,7 +546,7 @@ export const LiveChatInterface = ({ sessionId, conversationId, widgetId, onResol
       });
 
       // Get agent names for sessions with admin_user_id
-      const agentIds = [...new Set(sessions?.filter(s => s.admin_user_id).map(s => s.admin_user_id) || [])];
+      const agentIds = [...new Set((sessions ?? []).map(s => s.admin_user_id).filter(isNonEmptyString))];
       const agentMap = new Map<string, string>();
       
       if (agentIds.length > 0) {
@@ -724,7 +752,7 @@ export const LiveChatInterface = ({ sessionId, conversationId, widgetId, onResol
         title: "Notes Saved",
         description: "Session notes have been updated successfully."
       });
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error saving notes:', error);
       toast({
         title: "Error",
@@ -792,9 +820,9 @@ export const LiveChatInterface = ({ sessionId, conversationId, widgetId, onResol
       setSuggestion({ draft: data.draft, sources: data.sources || [], crisis: !!data.crisis, agentNote: data.agentNote || "" });
       setDraftText(data.draft);
       setSourcesOpen(false);
-    } catch (err: any) {
+    } catch (err) {
       console.error('[LiveChat] Suggest reply failed:', err);
-      toast({ title: "Couldn't draft reply", description: err?.message || "Try again in a moment.", variant: "destructive" });
+      toast({ title: "Couldn't draft reply", description: getErrorMessage(err, "Try again in a moment."), variant: "destructive" });
     } finally {
       setSuggesting(false);
     }
@@ -883,7 +911,7 @@ export const LiveChatInterface = ({ sessionId, conversationId, widgetId, onResol
       setTimeout(() => {
         fetchMessages();
       }, 500);
-    } catch (error: any) {
+    } catch (error) {
       console.error('[LiveChat] Failed to send message:', error);
       toast({
         title: "Error",
@@ -920,7 +948,7 @@ export const LiveChatInterface = ({ sessionId, conversationId, widgetId, onResol
       setTimeout(() => {
         onResolve();
       }, 500);
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: "Error",
         description: "Failed to resolve session",
@@ -962,11 +990,11 @@ export const LiveChatInterface = ({ sessionId, conversationId, widgetId, onResol
       if (error) throw error;
 
       setAiAnalysis(data.analysis);
-    } catch (error: any) {
+    } catch (error) {
       console.error('[LiveChat] AI analysis error:', error);
       toast({
         title: "Error",
-        description: error.message || "Failed to get AI analysis",
+        description: getErrorMessage(error, "Failed to get AI analysis"),
         variant: "destructive"
       });
       setAiQuestion(question);
@@ -1362,7 +1390,7 @@ export const LiveChatInterface = ({ sessionId, conversationId, widgetId, onResol
               </Button>
             </CollapsibleTrigger>
             <CollapsibleContent className="space-y-2 mb-2">
-              {relatedTickets.map((ticket: any) => (
+              {relatedTickets.map((ticket) => (
                 <div 
                   key={ticket.id}
                   onClick={() => onTicketSelect?.(ticket.id)}

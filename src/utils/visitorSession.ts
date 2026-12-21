@@ -1,9 +1,11 @@
 /**
  * Visitor Session Management
- * 
- * Generates and persists a unique visitor session ID for anonymous users.
- * This ID is used to track which tickets belong to which visitor.
- * Sessions are cryptographically signed server-side to prevent spoofing.
+ *
+ * The visitor session is created and signed by the server
+ * (`sign-visitor-session`). The browser only stores the signed token and
+ * sends it back in the `x-visitor-session-token` header; it never chooses
+ * its own session ID. Until the first token arrives, a provisional local ID
+ * is used for local-only purposes (cache keys); the server ignores it.
  */
 
 const STORAGE_KEY = 'zh_visitor_session_id';
@@ -93,9 +95,19 @@ const generateUUID = (): string => {
 };
 
 /**
- * Gets or creates a visitor session ID.
- * The ID is persisted in localStorage and includes a fingerprint component
- * for additional uniqueness.
+ * Extracts the session ID from a signed token ("<sessionId>.<signature>").
+ */
+export const sessionIdFromToken = (token: string | null | undefined): string | null => {
+  if (!token) return null;
+  const lastDot = token.lastIndexOf('.');
+  if (lastDot <= 0 || lastDot === token.length - 1) return null;
+  return token.substring(0, lastDot);
+};
+
+/**
+ * Gets the visitor session ID.
+ * Once a signed token exists, this is the server-issued ID inside it.
+ * Before that, a provisional local ID is created and persisted.
  */
 export const getVisitorSessionId = (): string => {
   if (typeof window === 'undefined') {
@@ -103,6 +115,12 @@ export const getVisitorSessionId = (): string => {
   }
   
   try {
+    // The server-issued session always wins
+    const signedSessionId = sessionIdFromToken(localStorage.getItem(SIGNED_TOKEN_KEY));
+    if (signedSessionId) {
+      return signedSessionId;
+    }
+
     // Try to get existing session ID
     const existingId = localStorage.getItem(STORAGE_KEY);
     if (existingId) {
@@ -140,84 +158,94 @@ export const getSignedToken = (): string | null => {
 };
 
 /**
- * Stores a signed session token
+ * Stores a signed session token and adopts the session ID it contains.
  */
 export const setSignedToken = (token: string): void => {
   if (typeof window === 'undefined') return;
   
   try {
     localStorage.setItem(SIGNED_TOKEN_KEY, token);
+    const sessionId = sessionIdFromToken(token);
+    if (sessionId) {
+      localStorage.setItem(STORAGE_KEY, sessionId);
+    }
     console.log('[VisitorSession] Stored signed token');
   } catch (error) {
     console.error('[VisitorSession] Error storing signed token:', error);
   }
 };
 
-/**
- * Gets a signed session token, fetching from server if needed
- */
-export const getOrCreateSignedToken = async (): Promise<string | null> => {
-  // Check for existing signed token
-  const existingToken = getSignedToken();
-  const sessionId = getVisitorSessionId();
-  
-  // If we have a token, verify it matches current session ID
-  if (existingToken) {
-    const tokenSessionId = existingToken.split('.')[0];
-    if (tokenSessionId === sessionId) {
-      return existingToken;
-    }
-    // Token doesn't match session, need to refresh
-    console.log('[VisitorSession] Token session mismatch, refreshing...');
-  }
-  
-  // Fetch new signed token from server
-  try {
-    const supabaseUrl = getSupabaseUrl();
-    const supabaseKey = getSupabaseKey();
-    
-    if (!supabaseUrl || !supabaseKey) {
-      console.error('[VisitorSession] Supabase config not available - call setSupabaseConfig first in widget context');
-      return null;
-    }
-    
-    const response = await fetch(`${supabaseUrl}/functions/v1/sign-visitor-session`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'apikey': supabaseKey,
-      },
-      body: JSON.stringify({ sessionId }),
-    });
-    
-    if (!response.ok) {
-      console.error('[VisitorSession] Failed to get signed token:', response.status);
-      return null;
-    }
-    
-    const { signedToken } = await response.json();
-    if (signedToken) {
-      setSignedToken(signedToken);
-      return signedToken;
-    }
-    
-    return null;
-  } catch (error) {
-    console.error('[VisitorSession] Error getting signed token:', error);
+// A single in-flight request, so parallel callers never mint two sessions.
+let pendingTokenRequest: Promise<string | null> | null = null;
+
+const requestSignedToken = async (existingToken: string | null): Promise<string | null> => {
+  const supabaseUrl = getSupabaseUrl();
+  const supabaseKey = getSupabaseKey();
+
+  if (!supabaseUrl || !supabaseKey) {
+    console.error('[VisitorSession] Supabase config not available - call setSupabaseConfig first in widget context');
     return null;
   }
+
+  // The server mints the session ID. A token it issued earlier is sent along
+  // so it can be confirmed instead of replaced.
+  const response = await fetch(`${supabaseUrl}/functions/v1/sign-visitor-session`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'apikey': supabaseKey,
+    },
+    body: JSON.stringify(existingToken ? { existingToken } : {}),
+  });
+
+  if (!response.ok) {
+    console.error('[VisitorSession] Failed to get signed token:', response.status);
+    return null;
+  }
+
+  const payload: { signedToken?: unknown } = await response.json();
+  if (typeof payload.signedToken === 'string' && sessionIdFromToken(payload.signedToken)) {
+    setSignedToken(payload.signedToken);
+    return payload.signedToken;
+  }
+
+  return null;
 };
 
 /**
- * Gets session headers for API calls
- * Includes both signed token (new) and legacy session ID (for backwards compatibility)
+ * Gets the signed session token, asking the server for one if needed.
+ */
+export const getOrCreateSignedToken = async (): Promise<string | null> => {
+  // A well-formed stored token is reused as is; the server verifies it on every call.
+  const existingToken = getSignedToken();
+  if (existingToken && sessionIdFromToken(existingToken)) {
+    return existingToken;
+  }
+
+  if (!pendingTokenRequest) {
+    pendingTokenRequest = requestSignedToken(null)
+      .catch((error) => {
+        console.error('[VisitorSession] Error getting signed token:', error);
+        return null;
+      })
+      .finally(() => {
+        pendingTokenRequest = null;
+      });
+  }
+  return pendingTokenRequest;
+};
+
+/**
+ * Gets session headers for API calls.
+ * `x-visitor-session-token` is the credential. `x-visitor-session-id` is
+ * informational only: the server never trusts it.
  */
 export const getSessionHeaders = async (): Promise<Record<string, string>> => {
-  const sessionId = getVisitorSessionId();
   const signedToken = await getOrCreateSignedToken();
+  const sessionId = getVisitorSessionId();
   
   const headers: Record<string, string> = {
-    'x-visitor-session-id': sessionId, // Legacy, for backwards compatibility
+    'x-visitor-session-id': sessionId,
   };
   
   if (signedToken) {

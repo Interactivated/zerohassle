@@ -1,6 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.74.0";
-import { validateConversationAccess } from "../_shared/visitor-session.ts";
+import { authorizeConversationCaller } from "../_shared/conversation-access.ts";
 import { widgetCorsHeaders, handleCorsPreflightRequest, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP, corsResponse, corsErrorResponse } from "../_shared/cors.ts";
 import { sanitizePlainText } from "../_shared/validation.ts";
 
@@ -34,36 +34,16 @@ serve(async (req) => {
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
-    // Check if user is authenticated (admin/agent access)
-    const authHeader = req.headers.get('authorization');
-    let isAuthenticated = false;
-    
-    if (authHeader) {
-      try {
-        const token = authHeader.replace('Bearer ', '');
-        const { data: { user }, error: userError } = await supabase.auth.getUser(token);
-        if (user && !userError) {
-          isAuthenticated = true;
-          console.log('[widget-get-messages] Authenticated user:', user.id);
-        }
-      } catch (authError) {
-        console.log('[widget-get-messages] Auth check failed:', authError);
-      }
-    }
-
-    // For unauthenticated requests, validate visitor session ownership
-    if (!isAuthenticated) {
-      const validation = await validateConversationAccess(req, conversationId, supabase);
-      if (!validation.valid) {
-        console.log('[widget-get-messages] Access denied:', validation.error);
-        return new Response(
-          JSON.stringify({ error: 'Unauthorized' }),
-          { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
-      }
-      console.log('[widget-get-messages] Visitor session validated:', validation.sessionId?.substring(0, 8) + '...');
-    } else {
-      console.log('[widget-get-messages] Authenticated user access granted');
+    // The service role bypasses row-level security, so prove the caller first:
+    // the conversation's visitor (signed session), a signed-in user who owns
+    // the conversation or works on its widget, or another edge function.
+    const caller = await authorizeConversationCaller(req, supabase, String(conversationId));
+    if (!caller.allowed) {
+      console.log('[widget-get-messages] Access denied');
+      return new Response(
+        JSON.stringify({ error: 'Unauthorized' }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
     }
 
     // Fetch messages

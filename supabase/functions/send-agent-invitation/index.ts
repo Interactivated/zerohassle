@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
+import { errorMessage } from "../_shared/errors.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.2";
 import { adminCorsHeaders, handleCorsPreflightRequest, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP } from "../_shared/cors.ts";
 import {
@@ -6,6 +7,7 @@ import {
   sanitizePlainText,
 } from "../_shared/validation.ts";
 import { requireAdminAuth } from "../_shared/auth.ts";
+import { table, type DbClient } from "../_shared/types.ts";
 
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY");
 
@@ -17,7 +19,7 @@ const sendEmail = async (to: string, subject: string, html: string) => {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      from: "ZeroHassle <noreply@example.com>",
+      from: "ZeroHassle <noreply@zerohassle.ai>",
       to: [to],
       subject,
       html,
@@ -44,7 +46,7 @@ const generatePassword = (): string => {
 
 // Helper to log notification attempts
 async function logNotification(
-  supabase: any,
+  supabase: DbClient,
   type: string,
   provider: string,
   success: boolean,
@@ -53,13 +55,13 @@ async function logNotification(
     widgetId?: string;
     subject?: string;
     body?: string;
-    providerResponse?: any;
+    providerResponse?: unknown;
     errorMessage?: string;
-    metadata?: any;
+    metadata?: unknown;
   }
 ) {
   try {
-    await supabase.from("notification_logs").insert({
+    await table(supabase, "notification_logs").insert({
       notification_type: type,
       provider: provider,
       success: success,
@@ -201,7 +203,7 @@ const handler = async (req: Request): Promise<Response> => {
     }
 
     // Get the base URL for the support desk login
-    const supportDeskUrl = `https://your-domain.example/support-dashboard`;
+    const supportDeskUrl = `https://zerohassle.ai/support-dashboard`;
 
     const emailSubject = `You've been invited as a Support Agent for ${widgetDomain}`;
 
@@ -227,7 +229,7 @@ const handler = async (req: Request): Promise<Response> => {
       <body>
         <div class="container">
           <div class="header">
-            <img src="https://your-domain.example/images/zerohassle-logo-light.png" alt="ZeroHassle AI" />
+            <img src="https://zerohassle.ai/images/zerohassle-logo-light.png" alt="ZeroHassle AI" />
             <h1>Welcome to ZeroHassle Support!</h1>
           </div>
           <div class="content">
@@ -268,7 +270,7 @@ const handler = async (req: Request): Promise<Response> => {
       <body>
         <div class="container">
           <div class="header">
-            <img src="https://your-domain.example/images/zerohassle-logo-light.png" alt="ZeroHassle AI" />
+            <img src="https://zerohassle.ai/images/zerohassle-logo-light.png" alt="ZeroHassle AI" />
             <h1>You've Been Added as a Support Agent!</h1>
           </div>
           <div class="content">
@@ -322,10 +324,10 @@ const handler = async (req: Request): Promise<Response> => {
         headers: { "Content-Type": "application/json", ...adminCorsHeaders },
       }
     );
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error in send-agent-invitation function:", error);
     return new Response(
-      JSON.stringify({ error: error.message }),
+      JSON.stringify({ error: errorMessage(error) }),
       {
         status: 500,
         headers: { "Content-Type": "application/json", ...adminCorsHeaders },

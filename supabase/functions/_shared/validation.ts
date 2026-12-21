@@ -62,10 +62,18 @@ export function sanitizeDocumentContent(content: string, maxLength = MAX_DOCUMEN
   return sanitized.slice(0, maxLength);
 }
 
+/** Removes ASCII control characters (U+0000 to U+001F and U+007F). */
+function stripControlCharacters(value: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code > 0x1f && code !== 0x7f) out += value[i];
+  }
+  return out;
+}
+
 export function sanitizePlainText(value: string, maxLength = MAX_MESSAGE_LENGTH): string {
-  return value
-    .replace(/\0/g, "")
-    .replace(/[\u0001-\u001F\u007F]/g, "")
+  return stripControlCharacters(value)
     .replace(/<[^>]+>/g, "")
     .trim()
     .slice(0, maxLength);

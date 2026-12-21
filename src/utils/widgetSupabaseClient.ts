@@ -1,4 +1,15 @@
 import { createClient, SupabaseClient, FunctionInvokeOptions } from '@supabase/supabase-js';
+
+/**
+ * Backend function replies differ per function, so callers read the fields
+ * they need. This is the widget's one deliberately untyped boundary: it
+ * covers both the reply and the error of a backend call.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type InvokeData = any;
+
+/** Extra information the chat stream sends alongside the text. */
+export type StreamMeta = Record<string, unknown>;
 import type { Database } from '@/integrations/supabase/types';
 import { getSessionHeaders, getSessionHeadersSync, initializeSession, setSupabaseConfig } from '@/utils/visitorSession';
 
@@ -54,6 +65,9 @@ export const ensureSessionReady = async (): Promise<void> => {
 
 export const getSupabaseClient = () => supabaseClient;
 
+/** The backend address this widget was started with. */
+export const getSupabaseUrl = (): string => storedSupabaseUrl || import.meta.env.VITE_SUPABASE_URL || '';
+
 /**
  * Wrapper for invoking edge functions with visitor session headers
  * This ensures all widget function calls include the cryptographically signed session token
@@ -62,7 +76,7 @@ export const getSupabaseClient = () => supabaseClient;
 export const invokeWithSession = async (
   functionName: string,
   options?: FunctionInvokeOptions
-): Promise<{ data: any; error: any }> => {
+): Promise<{ data: InvokeData; error: InvokeData }> => {
   const client = getSupabaseClient();
   if (!client) {
     return { data: null, error: new Error('Supabase client not initialized') };
@@ -95,10 +109,10 @@ export const invokeWithSession = async (
  */
 export const invokeStreamingWithSession = async (
   functionName: string,
-  body: any,
+  body: unknown,
   callbacks: {
     onDelta: (text: string) => void;
-    onMeta?: (meta: any) => void;
+    onMeta?: (meta: StreamMeta) => void;
     onDone: (fullContent: string) => void;
     onError?: (error: Error) => void;
   }
@@ -128,7 +142,7 @@ export const invokeStreamingWithSession = async (
   if (!resp.ok) {
     const errorText = await resp.text();
     let errorMsg = 'AI service error';
-    try { errorMsg = JSON.parse(errorText).error || errorMsg; } catch {}
+    try { errorMsg = JSON.parse(errorText).error || errorMsg; } catch { /* not JSON: keep the default message */ }
     throw new Error(errorMsg);
   }
 

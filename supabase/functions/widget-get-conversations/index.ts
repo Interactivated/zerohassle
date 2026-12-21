@@ -148,7 +148,7 @@ serve(async (req) => {
 
       summaries.push({
         id: conv.id,
-        title: (conv as any).title || undefined,
+        title: (conv as { title?: string | null }).title || undefined,
         lastMessage: lastMessage.content.substring(0, 100) + (lastMessage.content.length > 100 ? '...' : ''),
         lastMessageTime: lastMessage.created_at,
         agentName,

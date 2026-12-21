@@ -2,11 +2,16 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { adminCorsHeaders, handleCorsPreflightRequest, corsResponse, corsErrorResponse, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP } from "../_shared/cors.ts";
 import { sanitizePlainText } from "../_shared/validation.ts";
 
-function validateCredential(credential: any): boolean {
-  return credential && 
+interface AssertionCredential {
+  id?: unknown;
+  response?: { clientDataJSON?: unknown; authenticatorData?: unknown };
+}
+
+function validateCredential(credential: AssertionCredential | null | undefined): boolean {
+  return !!credential && 
          typeof credential.id === 'string' && 
          credential.id.length > 0 &&
-         credential.response &&
+         !!credential.response &&
          typeof credential.response.clientDataJSON === 'string' &&
          typeof credential.response.authenticatorData === 'string';
 }
@@ -104,7 +109,7 @@ Deno.serve(async (req) => {
       type: "magiclink",
       email: userData.user.email!,
       options: {
-        redirectTo: `${req.headers.get("origin") || "https://your-domain.example"}/auth`,
+        redirectTo: `${req.headers.get("origin") || "https://zerohassle.ai"}/auth`,
       },
     });
 

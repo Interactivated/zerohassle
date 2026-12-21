@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
 import { adminCorsHeaders, handleCorsPreflightRequest } from "../_shared/cors.ts";
+import { errorMessage } from "../_shared/errors.ts";
 
 interface ResolveSessionRequest {
   sessionId: string;
@@ -142,10 +143,10 @@ const handler = async (req: Request): Promise<Response> => {
         ...adminCorsHeaders,
       },
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error in resolve-support-session function:", error);
     return new Response(
-      JSON.stringify({ error: error.message }),
+      JSON.stringify({ error: errorMessage(error) }),
       {
         status: 500,
         headers: { "Content-Type": "application/json", ...adminCorsHeaders },

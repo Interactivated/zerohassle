@@ -2,17 +2,22 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { loadEmailBrand } from "../_shared/emailBrand.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.0";
 import { Resend } from "https://esm.sh/resend@4.0.0";
-import { widgetCorsHeaders, handleCorsPreflightRequest } from "../_shared/cors.ts";
+import { widgetCorsHeaders, handleCorsPreflightRequest, enforceRateLimits, getClientIP, RATE_LIMIT_PRESETS } from "../_shared/cors.ts";
+import { escapeHtml } from "../_shared/html.ts";
+import { authorizeTicketCaller, mayActAsAgent } from "../_shared/ticket-access.ts";
+import { isTicketAttachmentUrl } from "./attachment.ts";
+import { internalAuthHeaders } from "../_shared/internal-auth.ts";
 import {
   TicketMessageSchema,
   sanitizePlainText,
 } from "../_shared/validation.ts";
+import { table, type DbClient } from "../_shared/types.ts";
 
 const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
 
 // Helper to log notification attempts
 async function logNotification(
-  supabase: any,
+  supabase: DbClient,
   type: string,
   provider: string,
   success: boolean,
@@ -21,13 +26,13 @@ async function logNotification(
     widgetId?: string;
     subject?: string;
     body?: string;
-    providerResponse?: any;
+    providerResponse?: unknown;
     errorMessage?: string;
-    metadata?: any;
+    metadata?: unknown;
   }
 ) {
   try {
-    await supabase.from("notification_logs").insert({
+    await table(supabase, "notification_logs").insert({
       notification_type: type,
       provider: provider,
       success: success,
@@ -90,19 +95,45 @@ serve(async (req) => {
       .eq('id', ticketId)
       .single();
 
-    if (ticketError) {
+    const deny = (error: string, status: number) => new Response(
+      JSON.stringify({ error }),
+      { status, headers: { ...widgetCorsHeaders, 'Content-Type': 'application/json' } }
+    );
+
+    if (ticketError || !ticket) {
       console.error('[send-ticket-message] Error fetching ticket:', ticketError);
-      throw ticketError;
+      return deny('Ticket not found', 404);
     }
 
+    // The service role bypasses row-level security and the gateway accepts the
+    // public anon key, so the caller is checked here: the widget's team for
+    // agent replies; the ticket's own visitor (signed session or verified
+    // email) for visitor replies.
+    const caller = await authorizeTicketCaller(req, supabase, ticket);
+    if (!caller.allowed) return deny('Unauthorized', 403);
+    if (senderType === 'agent' && !mayActAsAgent(caller)) return deny('Forbidden', 403);
+
+    const limited = enforceRateLimits([
+      { key: caller.via === 'internal' ? null : `send-ticket-message:ip:${getClientIP(req)}`, config: RATE_LIMIT_PRESETS.STANDARD },
+      { key: caller.via === 'internal' ? null : `send-ticket-message:ticket:${ticketId}`, config: RATE_LIMIT_PRESETS.AI_CHAT },
+    ], widgetCorsHeaders);
+    if (limited) return limited;
+
+    if (attachmentUrl && !isTicketAttachmentUrl(attachmentUrl, ticketId)) {
+      return deny('Invalid attachment', 400);
+    }
+
+    // A signed-in agent is recorded as themselves, whatever the request says.
+    const agentUserId = caller.via === 'user' ? caller.userId : (senderUserId || null);
+
     // Insert the message into ticket_messages table
-    const messageData: any = {
+    const messageData: Record<string, unknown> = {
       ticket_id: ticketId,
       content: sanitizedMessage,
       sender_type: senderType,
       sender_email: senderType === 'visitor' ? (normalizedVisitorEmail || ticket.visitor_email) : null,
       sender_name: sanitizedSenderName || null,
-      sender_user_id: senderUserId || null,
+      sender_user_id: senderType === 'agent' ? agentUserId : null,
     };
 
     // Add attachment fields if provided
@@ -130,7 +161,7 @@ serve(async (req) => {
     let attachmentHtml = '';
     if (attachmentUrl) {
       attachmentHtml = `
-        <p><strong>Attachment:</strong> <a href="${attachmentUrl}">${attachmentName || 'Download file'}</a></p>
+        <p><strong>Attachment:</strong> <a href="${escapeHtml(attachmentUrl)}">${escapeHtml(attachmentName || 'Download file')}</a></p>
       `;
     }
 
@@ -139,24 +170,24 @@ serve(async (req) => {
     // Send email notifications based on who sent the message
     if (senderType === 'agent') {
       // Agent responded - notify the visitor
-      const visitorEmailAddr = visitorEmail || ticket.visitor_email;
+      const visitorEmailAddr = ticket.visitor_email;
       if (visitorEmailAddr) {
         console.log('[send-ticket-message] Sending email to visitor:', visitorEmailAddr);
         
         const emailSubject = `Update on Ticket ${ticket.ticket_number}: ${ticket.subject}`;
         const __brand = await loadEmailBrand(supabase, widgetId);
         const emailResult = await resend.emails.send({
-          from: __brand.from('Support <noreply@example.com>'),
+          from: __brand.from('Support <noreply@zerohassle.ai>'),
           ...(__brand.replyTo ? { replyTo: __brand.replyTo } : {}),
           to: [visitorEmailAddr],
           subject: emailSubject,
           html: `
             <h2>Support Ticket Update</h2>
-            <p><strong>Ticket:</strong> ${ticket.ticket_number}</p>
-            <p><strong>Subject:</strong> ${ticket.subject}</p>
+            <p><strong>Ticket:</strong> ${escapeHtml(ticket.ticket_number)}</p>
+            <p><strong>Subject:</strong> ${escapeHtml(ticket.subject)}</p>
             <hr/>
-            <p><strong>Message from Support${sanitizedSenderName ? ` (${sanitizedSenderName})` : ''}:</strong></p>
-            <p>${sanitizedMessage.replace(/\n/g, '<br>')}</p>
+            <p><strong>Message from Support${sanitizedSenderName ? ` (${escapeHtml(sanitizedSenderName)})` : ''}:</strong></p>
+            <p>${escapeHtml(sanitizedMessage).replace(/\n/g, '<br>')}</p>
             ${attachmentHtml}
             <hr/>
             <p style="color: #666; font-size: 12px;">
@@ -189,17 +220,17 @@ serve(async (req) => {
         const emailSubject = `Customer Response on Ticket ${ticket.ticket_number}: ${ticket.subject}`;
         
         const emailResult = await resend.emails.send({
-          from: (await loadEmailBrand(supabase, widgetId)).from('Support Notifications <noreply@example.com>'),
+          from: (await loadEmailBrand(supabase, widgetId)).from('Support Notifications <noreply@zerohassle.ai>'),
           to: [adminEmail],
           subject: emailSubject,
           html: `
             <h2>Customer Response Received</h2>
-            <p><strong>Ticket:</strong> ${ticket.ticket_number}</p>
-            <p><strong>Subject:</strong> ${ticket.subject}</p>
-            <p><strong>Customer Email:</strong> ${customerEmail}</p>
+            <p><strong>Ticket:</strong> ${escapeHtml(ticket.ticket_number)}</p>
+            <p><strong>Subject:</strong> ${escapeHtml(ticket.subject)}</p>
+            <p><strong>Customer Email:</strong> ${escapeHtml(customerEmail)}</p>
             <hr/>
             <p><strong>Message from Customer:</strong></p>
-            <p>${sanitizedMessage.replace(/\n/g, '<br>')}</p>
+            <p>${escapeHtml(sanitizedMessage).replace(/\n/g, '<br>')}</p>
             ${attachmentHtml}
             <hr/>
             <p style="color: #666; font-size: 12px;">
@@ -231,6 +262,7 @@ serve(async (req) => {
           console.log('[send-ticket-message] Sending Twilio notifications for new visitor message');
           const customerEmail = normalizedVisitorEmail || ticket.visitor_email || 'A customer';
           await supabase.functions.invoke('notify-agents-twilio', {
+            headers: internalAuthHeaders(),
             body: {
               widgetId,
               notificationType: 'new_message',

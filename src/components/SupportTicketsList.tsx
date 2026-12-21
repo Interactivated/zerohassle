@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useRef } from "react";
+import { getErrorMessage } from "@/lib/errors";
 import { getSupabaseClient, invokeWithSession } from "@/utils/widgetSupabaseClient";
 import { getVisitorSessionId } from "@/utils/visitorSession";
 import { getStoredTickets, storeTickets, getVerifiedEmail, updateStoredTickets, clearStoredTickets } from "@/utils/ticketStorage";
@@ -72,7 +73,7 @@ export const SupportTicketsList = ({ conversationId, widgetId, widgetIds, visito
   const [hasVerifiedTickets, setHasVerifiedTickets] = useState(() => {
     // Initialize from localStorage synchronously to prevent race conditions
     if (widgetId) {
-      const storedData = getStoredTickets(widgetId);
+      const storedData = getStoredTickets<SupportTicket>(widgetId);
       return !!(storedData && storedData.tickets.length > 0);
     }
     return false;
@@ -88,7 +89,7 @@ export const SupportTicketsList = ({ conversationId, widgetId, widgetIds, visito
   const checkStoredTickets = useCallback((showToast = false) => {
     if (!widgetId) return false;
     
-    const storedData = getStoredTickets(widgetId);
+    const storedData = getStoredTickets<SupportTicket>(widgetId);
     if (storedData && storedData.tickets.length > 0) {
       console.log('[SupportTicketsList] Restored', storedData.tickets.length, 'tickets from storage');
       setTickets(storedData.tickets);
@@ -235,9 +236,9 @@ export const SupportTicketsList = ({ conversationId, widgetId, widgetIds, visito
 
       if (error) throw error;
       setOtpSent(true);
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error sending OTP:', error);
-      setOtpError(error.message || 'Failed to send verification code');
+      setOtpError(getErrorMessage(error, 'Failed to send verification code'));
     } finally {
       setOtpLoading(false);
     }
@@ -278,9 +279,9 @@ export const SupportTicketsList = ({ conversationId, widgetId, widgetIds, visito
       
       // Also update main tickets list
       setTickets(verifiedTickets);
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error verifying OTP:', error);
-      setOtpError(error.message || 'Invalid or expired code');
+      setOtpError(getErrorMessage(error, 'Invalid or expired code'));
     } finally {
       setOtpLoading(false);
     }

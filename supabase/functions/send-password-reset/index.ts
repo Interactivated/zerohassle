@@ -1,8 +1,10 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { Resend } from "https://esm.sh/resend@4.0.0";
-import { widgetCorsHeaders, handleCorsPreflightRequest, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP } from "../_shared/cors.ts";
+import { widgetCorsHeaders, handleCorsPreflightRequest, enforceRateLimit, enforceRateLimits, RATE_LIMIT_PRESETS, getClientIP } from "../_shared/cors.ts";
+import { getAllowedRedirectOrigins, getSiteUrl, resolveSafeRedirect } from "../_shared/redirects.ts";
 import { sanitizePlainText } from "../_shared/validation.ts";
+import { errorMessage } from "../_shared/errors.ts";
 
 const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
 
@@ -16,7 +18,8 @@ const handler = async (req: Request): Promise<Response> => {
     return handleCorsPreflightRequest(widgetCorsHeaders);
   }
 
-  // Rate limiting per IP to prevent abuse
+  // Rate limiting per network address (taken from trusted proxy headers, not
+  // from a caller-supplied x-forwarded-for value)
   const clientIP = getClientIP(req);
   const rateLimitKey = `send-password-reset:${clientIP}`;
   const rateLimitResponse = enforceRateLimit(req, RATE_LIMIT_PRESETS.STANDARD, widgetCorsHeaders, rateLimitKey);
@@ -43,13 +46,29 @@ const handler = async (req: Request): Promise<Response> => {
       );
     }
 
-    // Sanitize redirect URL
-    const sanitizedRedirectUrl = sanitizePlainText(redirectUrl || '');
-    if (sanitizedRedirectUrl.length > 500) {
+    // Second bucket keyed on the target address: rotating IP headers does not
+    // let anyone flood one mailbox with reset emails.
+    const emailLimited = enforceRateLimits(
+      [{ key: `send-password-reset:email:${String(email).trim().toLowerCase()}`, config: RATE_LIMIT_PRESETS.SECURITY }],
+      widgetCorsHeaders,
+    );
+    if (emailLimited) return emailLimited;
+
+    // The reset link carries a one-time token, so it may only point at our own
+    // origins. Anything else falls back to the production change-password page.
+    if (typeof redirectUrl === "string" && redirectUrl.length > 500) {
       return new Response(
         JSON.stringify({ error: "Redirect URL too long" }),
         { status: 400, headers: { "Content-Type": "application/json", ...widgetCorsHeaders } }
       );
+    }
+    const sanitizedRedirectUrl = resolveSafeRedirect(
+      redirectUrl,
+      getAllowedRedirectOrigins(),
+      `${getSiteUrl()}/change-password`,
+    );
+    if (sanitizedRedirectUrl !== redirectUrl) {
+      console.warn("[send-password-reset] Redirect not on the allowlist, using site default");
     }
 
     // Create Supabase admin client to generate reset link
@@ -89,7 +108,7 @@ const handler = async (req: Request): Promise<Response> => {
 
     // Send email via Resend
     const emailResponse = await resend.emails.send({
-      from: "ZeroHassle AI <noreply@example.com>",
+      from: "ZeroHassle AI <noreply@zerohassle.ai>",
       to: [sanitizePlainText(email)],
       subject: "Reset Your Password - ZeroHassle AI",
       html: `
@@ -107,7 +126,7 @@ const handler = async (req: Request): Promise<Response> => {
                     <tr>
                       <td style="background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); padding: 32px 30px; text-align: center;">
                         <div style="margin-bottom: 16px;">
-                          <img src="https://your-domain.example/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto;" />
+                          <img src="https://zerohassle.ai/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto;" />
                         </div>
                         <h1 style="margin: 0; color: #ffffff; font-size: 24px; font-weight: 700;">Reset Your Password</h1>
                       </td>
@@ -143,10 +162,10 @@ const handler = async (req: Request): Promise<Response> => {
       JSON.stringify({ success: true, message: "Password reset email sent successfully." }),
       { status: 200, headers: { "Content-Type": "application/json", ...widgetCorsHeaders } }
     );
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error in send-password-reset function:", error);
     return new Response(
-      JSON.stringify({ error: error.message }),
+      JSON.stringify({ error: errorMessage(error) }),
       { status: 500, headers: { "Content-Type": "application/json", ...widgetCorsHeaders } }
     );
   }

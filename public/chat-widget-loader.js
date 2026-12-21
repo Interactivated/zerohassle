@@ -31,7 +31,7 @@
   }
 
   const currentDomain = window.location.hostname;
-  const configApiUrl = "https://your-project-ref.supabase.co/functions/v1/get-widget-config";
+  const configApiUrl = "https://kjldzmqbwizgdfikmkdi.supabase.co/functions/v1/get-widget-config";
   const loaderSrc = currentScript.src;
   const baseUrl = loaderSrc ? loaderSrc.substring(0, loaderSrc.lastIndexOf("/")) : "";
   
@@ -39,14 +39,14 @@
   function addPreconnectHints() {
     const preconnect = document.createElement("link");
     preconnect.rel = "preconnect";
-    preconnect.href = "https://your-project-ref.supabase.co";
+    preconnect.href = "https://kjldzmqbwizgdfikmkdi.supabase.co";
     preconnect.crossOrigin = "anonymous";
     document.head.appendChild(preconnect);
     
     // DNS prefetch as fallback for older browsers
     const dnsPrefetch = document.createElement("link");
     dnsPrefetch.rel = "dns-prefetch";
-    dnsPrefetch.href = "https://your-project-ref.supabase.co";
+    dnsPrefetch.href = "https://kjldzmqbwizgdfikmkdi.supabase.co";
     document.head.appendChild(dnsPrefetch);
   }
   
@@ -55,7 +55,7 @@
   const CACHE_KEY = `zh_widget_config_v10_${currentDomain}`;
   const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
   // Per-channel asset filenames. Bump CANARY independently to test, then promote.
-  const WIDGET_ASSET_VERSION_CANARY = "1.4.1-canary.1";
+  const WIDGET_ASSET_VERSION_CANARY = "1.4.2-canary.2";
   const WIDGET_ASSET_VERSION_LIVE   = "1.4.1-canary.1";
 
   function getCachedConfig() {

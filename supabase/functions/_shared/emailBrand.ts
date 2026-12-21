@@ -1,6 +1,7 @@
 // Visitor-facing email branding per tenant. White-label tenants never show
 // ZeroHassle logo, name, footer or links; ZeroHassle's own widgets keep today's look.
-import { emailSenderFor, isWhiteLabel, brandNameOf } from "./tenantBranding.ts";
+import { emailSenderFor, isWhiteLabel, brandNameOf, type BrandConfig } from "./tenantBranding.ts";
+import { table, type DbClient } from "./types.ts";
 
 export interface EmailBrand {
   whiteLabel: boolean;
@@ -12,14 +13,14 @@ export interface EmailBrand {
   leadRecipient: string | null;
 }
 
-export async function loadEmailBrand(supabase: any, widgetId?: string | null): Promise<EmailBrand> {
-  let cfg: any = null;
+export async function loadEmailBrand(supabase: DbClient, widgetId?: string | null): Promise<EmailBrand> {
+  let cfg: BrandConfig | null = null;
   if (widgetId) {
     try {
-      const { data } = await supabase.from('widget_configurations')
+      const { data } = await table(supabase, 'widget_configurations')
         .select('white_label, brand_name, ai_name, domain, email_from_name, email_from_address, email_reply_to, lead_recipient_email')
         .eq('id', widgetId).maybeSingle();
-      cfg = data;
+      cfg = (data as BrandConfig | null) ?? null;
     } catch (_) { cfg = null; }
   }
   const wl = isWhiteLabel(cfg);

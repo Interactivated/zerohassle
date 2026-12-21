@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { getErrorMessage } from "@/lib/errors";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { SEOHead } from "@/components/SEOHead";
@@ -240,11 +241,11 @@ export default function AdminUsers() {
       });
 
       fetchUsers();
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error updating user plan:', error);
       toast({
         title: "Error",
-        description: error.message || "Failed to update user plan",
+        description: getErrorMessage(error, "Failed to update user plan"),
         variant: "destructive",
       });
     }
@@ -270,11 +271,11 @@ export default function AdminUsers() {
 
       setEditingWidgetLimit(null);
       fetchUsers();
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error updating widget limit:', error);
       toast({
         title: "Error",
-        description: error.message || "Failed to update widget limit",
+        description: getErrorMessage(error, "Failed to update widget limit"),
         variant: "destructive",
       });
     }
@@ -433,11 +434,11 @@ export default function AdminUsers() {
       fetchUserAssignments(selectedUserForAssignment.user_id);
       // Also refresh the expanded row data
       fetchUserWidgets(selectedUserForAssignment.user_id);
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error assigning widget:', error);
       toast({
         title: "Error",
-        description: error.message || "Failed to assign widget",
+        description: getErrorMessage(error, "Failed to assign widget"),
         variant: "destructive",
       });
     } finally {
@@ -464,11 +465,11 @@ export default function AdminUsers() {
       fetchUserAssignments(selectedUserForAssignment.user_id);
       // Also refresh the expanded row data
       fetchUserWidgets(selectedUserForAssignment.user_id);
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error removing assignment:', error);
       toast({
         title: "Error",
-        description: error.message || "Failed to remove assignment",
+        description: getErrorMessage(error, "Failed to remove assignment"),
         variant: "destructive",
       });
     }
@@ -529,11 +530,11 @@ export default function AdminUsers() {
       setNewUserEmail("");
       setNewUserPassword("");
       fetchUsers();
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error creating user:', error);
       toast({
         title: "Error",
-        description: error.message || "Failed to create user",
+        description: getErrorMessage(error, "Failed to create user"),
         variant: "destructive",
       });
     }
@@ -559,11 +560,11 @@ export default function AdminUsers() {
 
       setEditingEmail(null);
       fetchUsers();
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error updating email:', error);
       toast({
         title: "Error",
-        description: error.message || "Failed to update email",
+        description: getErrorMessage(error, "Failed to update email"),
         variant: "destructive",
       });
     }
@@ -587,11 +588,11 @@ export default function AdminUsers() {
 
       setEditingPassword(null);
       setNewPassword("");
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error updating password:', error);
       toast({
         title: "Error",
-        description: error.message || "Failed to update password",
+        description: getErrorMessage(error, "Failed to update password"),
         variant: "destructive",
       });
     }
@@ -636,11 +637,11 @@ export default function AdminUsers() {
       setUserToDelete(null);
       setShowDeleteDialog(false);
       fetchUsers();
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error deleting users:', error);
       toast({
         title: "Error",
-        description: error.message || "Failed to delete users",
+        description: getErrorMessage(error, "Failed to delete users"),
         variant: "destructive",
       });
     } finally {
@@ -698,12 +699,13 @@ export default function AdminUsers() {
           return a.email.localeCompare(b.email);
         case "email-desc":
           return b.email.localeCompare(a.email);
-        case "plan":
+        case "plan": {
           const planOrder = { plus: 0, pro: 1, trial: 2, free: 3 };
           const aPlan = getDisplayPlanType(a);
           const bPlan = getDisplayPlanType(b);
           return (planOrder[aPlan as keyof typeof planOrder] || 4) - 
                  (planOrder[bPlan as keyof typeof planOrder] || 4);
+        }
         default:
           return 0;
       }

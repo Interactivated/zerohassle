@@ -1,4 +1,5 @@
 import { useEffect, useCallback, useState, useRef } from "react";
+import { getErrorMessage } from "@/lib/errors";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 
@@ -150,14 +151,14 @@ export const useGoogleOneTap = (options: UseGoogleOneTapOptions) => {
         description: isNewUser ? "Successfully registered with Google" : "Signed in successfully",
       });
       onSuccess?.(isNewUser);
-    } catch (err: any) {
+    } catch (err) {
       console.error("[GoogleOneTap] Error:", err);
       toast({
         title: "Error",
-        description: err.message || "Failed to sign in with Google",
+        description: getErrorMessage(err, "Failed to sign in with Google"),
         variant: "destructive",
       });
-      onError?.(err.message);
+      onError?.(getErrorMessage(err));
     } finally {
       setIsLoading(false);
     }

@@ -7,7 +7,7 @@ function sanitizeSearchQuery(query: string): string {
   // Remove or escape PostgREST special characters that could modify query logic
   // Special chars: , . % _ * ( ) : ; = ! < > @ # $ ^ & | \ / " '
   return query
-    .replace(/[,\.\*\(\):;=!<>@#\$\^&\|\\\/\"\']/g, '') // Remove dangerous chars
+    .replace(/[,.*():;=!<>@#$^&|\\/"']/g, '') // Remove dangerous chars
     .replace(/%/g, '\\%')  // Escape SQL LIKE wildcards
     .replace(/_/g, '\\_')  // Escape SQL LIKE wildcards
     .trim();

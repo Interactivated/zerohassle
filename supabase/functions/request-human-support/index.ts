@@ -1,8 +1,21 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
 import { Resend } from "https://esm.sh/resend@4.0.0";
-import { emailSenderFor } from "../_shared/tenantBranding.ts";
-import { widgetCorsHeaders, handleCorsPreflightRequest } from "../_shared/cors.ts";
+import { emailSenderFor, type BrandConfig } from "../_shared/tenantBranding.ts";
+import { widgetCorsHeaders, handleCorsPreflightRequest, enforceRateLimits, RATE_LIMIT_PRESETS } from "../_shared/cors.ts";
+import { authorizeConversationCaller } from "../_shared/conversation-access.ts";
+import type { SupabaseDatabaseClient } from "../_shared/auth.ts";
+import { internalAuthHeaders } from "../_shared/internal-auth.ts";
+import { defaultFrom, supportEmail } from "../_shared/email-defaults.ts";
+
+/**
+ * Each request can send email, push and paid SMS/WhatsApp alerts, so one
+ * conversation may only raise a handful of them, whoever asks (the visitor's
+ * button or the assistant's tool call).
+ */
+const PER_CONVERSATION_LIMIT = { maxRequests: 5, windowSeconds: 300 };
+import { isSafeHostname } from "../_shared/security.ts";
+import { errorField, errorMessage } from "../_shared/errors.ts";
 
 const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
 
@@ -29,6 +42,21 @@ interface RequestHumanSupportRequest {
   clientMessages?: { role: string; content: string; created_at?: string }[];
 }
 
+/** The widget settings this function reads to decide who gets the email. */
+interface WidgetNotifyConfig extends BrandConfig {
+  id: string;
+  owner_user_id?: string | null;
+  admin_email?: string | null;
+  email_notifications_enabled?: boolean | null;
+  email_human_support_requests?: boolean | null;
+}
+
+interface TranscriptMessage {
+  role: string;
+  content: string;
+  created_at: string;
+}
+
 const handler = async (req: Request): Promise<Response> => {
   console.log("🚨 [request-human-support] Function invoked!");
   
@@ -42,7 +70,7 @@ const handler = async (req: Request): Promise<Response> => {
     console.log("📥 [request-human-support] Request body:", { conversationId, userEmail, messageCount: clientMessages?.length });
 
     // Validate inputs
-    if (!conversationId) {
+    if (!conversationId || typeof conversationId !== 'string' || conversationId.length > 100) {
       return new Response(
         JSON.stringify({ error: 'Missing conversation ID' }),
         { status: 400, headers: { ...widgetCorsHeaders, 'Content-Type': 'application/json' } }
@@ -62,6 +90,25 @@ const handler = async (req: Request): Promise<Response> => {
       Deno.env.get("SUPABASE_URL") ?? "",
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
     );
+
+    // Only the conversation's own visitor (signed session), its widget's team
+    // or the chat function may ask for a human. The gateway's JWT check does
+    // not prove that: it accepts the public anon key.
+    const caller = await authorizeConversationCaller(req, supabase as unknown as SupabaseDatabaseClient, conversationId);
+    if (!caller.allowed) {
+      console.warn("[request-human-support] access denied");
+      return new Response(
+        JSON.stringify({ error: 'Unauthorized', code: 'unauthorized' }),
+        { status: 403, headers: { ...widgetCorsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Buckets keyed on verified identity, so changing network headers does not reset them.
+    const limited = enforceRateLimits([
+      { key: caller.via === 'visitor' ? `request-human-support:session:${caller.sessionId}` : null, config: RATE_LIMIT_PRESETS.STRICT },
+      { key: `request-human-support:conversation:${conversationId}`, config: PER_CONVERSATION_LIMIT },
+    ], widgetCorsHeaders);
+    if (limited) return limited;
 
     // Check if conversation exists and human support not already requested
     const { data: existingConv, error: checkError } = await supabase
@@ -98,7 +145,7 @@ const handler = async (req: Request): Promise<Response> => {
 
     // Normalize and find widget by domain
     let widgetId = existingConv.widget_id;
-    let widgetConfig: any = null;
+    let widgetConfig: WidgetNotifyConfig | null = null;
     
     if (!widgetId && existingConv.source_domain) {
       // Normalize domain like create-conversation does
@@ -111,8 +158,10 @@ const handler = async (req: Request): Promise<Response> => {
       
       console.log('[request-human-support] Looking up widget for domain:', normalizedDomain);
       
-      // Try multiple domain variants - include email notification preferences
-      const { data: widget } = await supabase
+      // Try multiple domain variants - include email notification preferences.
+      // The stored domain originally came from a browser, so it is only placed
+      // in the filter when it is a plain hostname (no filter syntax, no wildcards).
+      const { data: widget } = !isSafeHostname(normalizedDomain) ? { data: null } : await supabase
         .from("widget_configurations")
         .select("id, owner_user_id, admin_email, domain, email_notifications_enabled, email_human_support_requests, lead_recipient_email, white_label, brand_name, ai_name, email_from_name, email_from_address, email_reply_to")
         .or(`domain.ilike.${normalizedDomain},domain.ilike.www.${normalizedDomain}`)
@@ -252,7 +301,7 @@ const handler = async (req: Request): Promise<Response> => {
     }
 
     // Prepare messages source: prefer DB, fall back to client-provided messages
-    const sourceMessages = (messages && messages.length > 0)
+    const sourceMessages: TranscriptMessage[] = (messages && messages.length > 0)
       ? messages
       : (clientMessages?.map((m) => ({
           role: m.role,
@@ -261,20 +310,20 @@ const handler = async (req: Request): Promise<Response> => {
         })) || []);
 
     // Calculate conversation metrics
-    const visitorMessages = sourceMessages.filter((m: any) => m.role === 'user').length;
-    const aiMessages = sourceMessages.filter((m: any) => m.role === 'assistant').length;
+    const visitorMessages = sourceMessages.filter((m) => m.role === 'user').length;
+    const aiMessages = sourceMessages.filter((m) => m.role === 'assistant').length;
     let conversationDuration = 'N/A';
 
     if (sourceMessages.length > 1) {
-      const firstMsg = new Date((sourceMessages as any)[0].created_at);
-      const lastMsg = new Date((sourceMessages as any)[sourceMessages.length - 1].created_at);
+      const firstMsg = new Date(sourceMessages[0].created_at);
+      const lastMsg = new Date(sourceMessages[sourceMessages.length - 1].created_at);
       const durationMin = Math.round((lastMsg.getTime() - firstMsg.getTime()) / 1000 / 60);
       conversationDuration = durationMin > 0 ? `${durationMin} min` : 'Less than 1 min';
     }
 
     // Format messages as HTML
     const formattedMessages = sourceMessages.length > 0
-      ? sourceMessages.map((msg: any) => {
+      ? sourceMessages.map((msg) => {
           const timestamp = new Date(msg.created_at).toLocaleString();
           const roleLabel = msg.role === 'user' ? '👤 Visitor' : '🤖 AI Assistant';
           const backgroundColor = msg.role === 'user' ? '#f3f4f6' : '#dbeafe';
@@ -306,16 +355,16 @@ const handler = async (req: Request): Promise<Response> => {
       `;
 
     // Use correct base URL for support dashboard
-    const appBase = 'https://your-domain.example';
+    const appBase = 'https://zerohassle.ai';
     const supportDashboardUrl = `${appBase}/support-dashboard?session=${insertedSession?.id ?? ''}&conversation=${conversationId}`;
 
     // Check if email notifications are enabled for human support requests
     const emailEnabled = widgetConfig?.email_notifications_enabled !== false;
     const humanSupportEmailEnabled = widgetConfig?.email_human_support_requests !== false;
     
-    // Always send to ops@example.com + widget admin_email if configured and email enabled
-    // Tenant's configured recipient replaces the legacy hardcoded one when set.
-    const primaryRecipient: string = widgetConfig?.lead_recipient_email || "ops@example.com";
+    // Send to the widget's lead recipient, or SUPPORT_EMAIL when it has none,
+    // plus the widget admin_email if configured and email enabled.
+    const primaryRecipient: string = widgetConfig?.lead_recipient_email || supportEmail();
     const recipients = [primaryRecipient];
     if (widgetConfig?.admin_email && widgetConfig.admin_email !== primaryRecipient && emailEnabled && humanSupportEmailEnabled) {
       recipients.push(widgetConfig.admin_email);
@@ -342,7 +391,7 @@ const handler = async (req: Request): Promise<Response> => {
     console.log("📧 [request-human-support] About to send email...");
     try {
       const emailResponse = await resend.emails.send({
-        from: emailSenderFor(widgetConfig, "ZeroHassle Support <ops@example.com>").from,
+        from: emailSenderFor(widgetConfig, defaultFrom("ZeroHassle Support")).from,
         to: recipients,
         replyTo: (userEmail && isValidEmail(userEmail)) ? userEmail : undefined,
         subject: isRepeatRequest 
@@ -351,7 +400,7 @@ const handler = async (req: Request): Promise<Response> => {
         html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
           <div style="background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); padding: 24px; border-radius: 12px 12px 0 0; text-align: center;">
-            <img src="https://your-domain.example/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto; margin-bottom: 12px;" />
+            <img src="https://zerohassle.ai/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto; margin-bottom: 12px;" />
             <h1 style="margin: 0; color: #ffffff; font-size: 20px; font-weight: 700;">
               ${isRepeatRequest ? '🔔 Support Requested Again' : '🆘 Human Support Requested'}
             </h1>
@@ -419,12 +468,12 @@ const handler = async (req: Request): Promise<Response> => {
       });
 
       console.log("✅ [request-human-support] Email sent successfully! Response:", JSON.stringify(emailResponse));
-    } catch (emailError: any) {
+    } catch (emailError) {
       console.error("❌ [request-human-support] Email send failed:", emailError);
       console.error("❌ [request-human-support] Email error details:", {
-        message: emailError.message,
-        statusCode: emailError.statusCode,
-        name: emailError.name
+        message: errorMessage(emailError),
+        statusCode: errorField(emailError, "statusCode"),
+        name: errorField(emailError, "name")
       });
       
       // Continue execution even if email fails - support session is already created
@@ -482,7 +531,7 @@ const handler = async (req: Request): Promise<Response> => {
               headers: {
                 "Content-Type": "application/json",
                 "Authorization": `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
-                "x-internal-secret": Deno.env.get("INTERNAL_SERVICE_SECRET") || "",
+                ...internalAuthHeaders(),
               },
               body: JSON.stringify({
                 widgetId,
@@ -494,12 +543,12 @@ const handler = async (req: Request): Promise<Response> => {
           );
           const twilioResult = await twilioResponse.json();
           console.log("📱 [request-human-support] Twilio notification result:", twilioResult);
-        } catch (twilioError: any) {
-          console.error("⚠️ [request-human-support] Twilio notification failed:", twilioError.message);
+        } catch (twilioError) {
+          console.error("⚠️ [request-human-support] Twilio notification failed:", errorMessage(twilioError));
           // Continue - Twilio is optional enhancement
         }
-      } catch (pushError: any) {
-        console.error("⚠️ [request-human-support] Push notification failed:", pushError.message);
+      } catch (pushError) {
+        console.error("⚠️ [request-human-support] Push notification failed:", errorMessage(pushError));
         // Continue - push is optional enhancement
       }
     }
@@ -511,12 +560,12 @@ const handler = async (req: Request): Promise<Response> => {
         ...widgetCorsHeaders,
       },
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error("❌ [request-human-support] ERROR:", error);
-    console.error("❌ [request-human-support] Error message:", error.message);
-    console.error("❌ [request-human-support] Error stack:", error.stack);
+    console.error("❌ [request-human-support] Error message:", errorMessage(error));
+    console.error("❌ [request-human-support] Error stack:", error instanceof Error ? error.stack : undefined);
     return new Response(
-      JSON.stringify({ error: error.message }),
+      JSON.stringify({ error: errorMessage(error) }),
       {
         status: 500,
         headers: { "Content-Type": "application/json", ...widgetCorsHeaders },

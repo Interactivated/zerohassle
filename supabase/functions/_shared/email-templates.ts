@@ -5,10 +5,10 @@ export interface DeletionScheduledEmailParams {
   currentYear?: number;
 }
 
-export interface DeletionReminderEmailParams extends DeletionScheduledEmailParams {}
+export type DeletionReminderEmailParams = DeletionScheduledEmailParams;
 
-const DEFAULT_CANCEL_URL = "https://your-domain.example/account-settings";
-const DEFAULT_LOGO_URL = "https://your-domain.example/images/zerohassle-logo-light.png";
+const DEFAULT_CANCEL_URL = "https://zerohassle.ai/account-settings";
+const DEFAULT_LOGO_URL = "https://zerohassle.ai/images/zerohassle-logo-light.png";
 
 export function buildDeletionScheduledEmailHtml({
   formattedDate,

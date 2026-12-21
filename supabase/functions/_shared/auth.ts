@@ -1,4 +1,5 @@
 import { corsErrorResponse, adminCorsHeaders } from "./cors.ts";
+import { table, type DbClient } from "./types.ts";
 
 // Minimal Supabase client + user contracts to avoid heavy imports in edge runtime
 export interface AuthenticatedUser {
@@ -9,11 +10,18 @@ export interface AuthenticatedUser {
   [key: string]: unknown;
 }
 
-// deno-lint-ignore no-explicit-any
+/** The fields every supabase-js version returns for a signed-in user. */
+type AuthUserLike = {
+  id: string;
+  email?: string;
+  app_metadata?: Record<string, unknown>;
+  user_metadata?: Record<string, unknown>;
+};
+
 export type SupabaseAuthClient = {
   auth: {
-    getUser(token: string): Promise<{
-      data: { user: any | null };
+    getUser(token: string): PromiseLike<{
+      data: { user: AuthUserLike | null };
       error: { message?: string } | null;
     }>;
   };
@@ -26,10 +34,7 @@ type CorsHeaders = {
   "Access-Control-Max-Age": string;
 };
 
-// deno-lint-ignore no-explicit-any
-export type SupabaseDatabaseClient = SupabaseAuthClient & {
-  from: (table: string) => any;
-};
+export type SupabaseDatabaseClient = SupabaseAuthClient & Pick<DbClient, "from">;
 
 export interface RequireAuthOptions {
   supabaseClient: SupabaseAuthClient;
@@ -142,8 +147,7 @@ async function isAdminUser(
   supabaseClient: SupabaseDatabaseClient,
   userId: string
 ): Promise<boolean> {
-  const { data, error } = await supabaseClient
-    .from("user_roles")
+  const { data, error } = await table(supabaseClient, "user_roles")
     .select("role")
     .eq("user_id", userId)
     .eq("role", "admin")

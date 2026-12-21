@@ -2,7 +2,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.74.0';
 import { adminCorsHeaders, handleCorsPreflightRequest, corsResponse, corsErrorResponse, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP } from "../_shared/cors.ts";
 import { requireAdminAuth } from "../_shared/auth.ts";
 
-function validateUserId(userId: any): boolean {
+function validateUserId(userId: unknown): userId is string {
   return typeof userId === 'string' && userId.length > 0;
 }
 

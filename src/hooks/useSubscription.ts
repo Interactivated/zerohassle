@@ -174,7 +174,7 @@ export const useSubscription = () => {
   const changeSubscriptionPlan = async (
     newPriceId: string, 
     action: 'upgrade' | 'downgrade' | 'billing_change'
-  ): Promise<{ success: boolean; data?: any; requireCheckout?: boolean }> => {
+  ): Promise<{ success: boolean; data?: unknown; requireCheckout?: boolean }> => {
     try {
       if (!user) {
         toast({

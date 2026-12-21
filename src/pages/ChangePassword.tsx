@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { getErrorMessage } from "@/lib/errors";
 import { supabase } from "@/integrations/supabase/client";
 import { useNavigate } from "react-router-dom";
 import { SEOHead } from "@/components/SEOHead";
@@ -85,9 +86,9 @@ export default function ChangePassword() {
         // Clear the hash from URL for security
         window.history.replaceState(null, "", window.location.pathname);
         return;
-      } catch (err: any) {
+      } catch (err) {
         console.error("Error processing recovery token:", err);
-        setRecoveryError(err.message || "Invalid or expired reset link");
+        setRecoveryError(getErrorMessage(err, "Invalid or expired reset link"));
         setCheckingAccess(false);
         return;
       }
@@ -190,11 +191,11 @@ export default function ChangePassword() {
       } else {
         navigate("/support-dashboard");
       }
-    } catch (error: any) {
+    } catch (error) {
       console.error("Error changing password:", error);
       toast({
         title: "Error changing password",
-        description: error.message || "Please try again",
+        description: getErrorMessage(error, "Please try again"),
         variant: "destructive",
       });
     } finally {

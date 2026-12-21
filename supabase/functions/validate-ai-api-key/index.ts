@@ -50,7 +50,7 @@ serve(async (req) => {
     let endpoint = '';
     let headers: Record<string, string> = {};
     let body: string = '';
-    let method = 'POST';
+    const method = 'POST';
 
     // Configure request based on provider
     switch (provider) {
@@ -81,7 +81,7 @@ serve(async (req) => {
         });
         break;
 
-      case 'google':
+      case 'google': {
         const googleModel = model || 'gemini-1.5-flash';
         endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${googleModel}:generateContent?key=${apiKey}`;
         headers = {
@@ -92,6 +92,7 @@ serve(async (req) => {
           generationConfig: { maxOutputTokens: 5 },
         });
         break;
+      }
 
       case 'azure':
         // Azure requires endpoint URL, we'll just validate the key format
@@ -111,7 +112,7 @@ serve(async (req) => {
         headers = {
           'Authorization': `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
-          'HTTP-Referer': 'https://your-domain.example',
+          'HTTP-Referer': 'https://zerohassle.ai',
         };
         body = JSON.stringify({
           model: model || 'openai/gpt-3.5-turbo',

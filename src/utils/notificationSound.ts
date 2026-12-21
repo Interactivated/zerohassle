@@ -5,7 +5,7 @@ export const playNotificationSound = () => {
   try {
     // Create audio context if it doesn't exist
     if (!audioContext) {
-      audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
+      audioContext = new (window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext!)();
     }
 
     // Create oscillator for the notification sound

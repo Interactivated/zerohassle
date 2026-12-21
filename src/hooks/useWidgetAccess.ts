@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, createElement } from "react";
+import { isNonEmptyString } from "@/lib/errors";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import { ToastAction, type ToastActionElement } from "@/components/ui/toast";
@@ -33,7 +34,7 @@ export interface AccessibleWidget {
   widget_title: string | null;
   accessType: "owner" | "agent" | "assigned";
   created_at?: string;
-  owner_user_id?: string;
+  owner_user_id?: string | null;
   owner_email?: string;
   owner_plan?: string;
 }
@@ -118,7 +119,7 @@ export const useWidgetAccess = (): WidgetAccessState => {
           .from('user_roles')
           .select('role')
           .eq('user_id', user.id),
-        supabase.rpc('has_role', { _user_id: user.id, _role: 'admin' as any })
+        supabase.rpc('has_role', { _user_id: user.id, _role: 'admin' })
       ]);
 
       if (rolesError) {
@@ -144,7 +145,7 @@ export const useWidgetAccess = (): WidgetAccessState => {
         }
 
         // Fetch owner emails and plans for admin view
-        const ownerIds = [...new Set((allWidgets || []).map(w => w.owner_user_id).filter(Boolean))];
+        const ownerIds = [...new Set((allWidgets || []).map(w => w.owner_user_id).filter(isNonEmptyString))];
         
         // Fetch subscriptions for all owners
         const { data: subscriptions } = await supabase
@@ -208,12 +209,12 @@ export const useWidgetAccess = (): WidgetAccessState => {
       ]);
 
       // Collect widget IDs from agent and assignment records
-      const agentWidgetIdList = (agentResult.data || []).map((a: any) => a.widget_id).filter(Boolean);
-      const assignedWidgetIdList = (assignedResult.data || []).map((a: any) => a.widget_id).filter(Boolean);
+      const agentWidgetIdList = (agentResult.data || []).map((a) => a.widget_id).filter(isNonEmptyString);
+      const assignedWidgetIdList = (assignedResult.data || []).map((a) => a.widget_id).filter(isNonEmptyString);
       const allAccessWidgetIds = [...new Set([...agentWidgetIdList, ...assignedWidgetIdList])];
       
       // Fetch widget details for agent/assigned widgets directly
-      let agentAssignedWidgets: any[] = [];
+      let agentAssignedWidgets: Array<Omit<AccessibleWidget, 'accessType'>> = [];
       if (allAccessWidgetIds.length > 0) {
         const { data: widgetDetails, error: widgetError } = await supabase
           .from('widget_configurations')
@@ -228,7 +229,7 @@ export const useWidgetAccess = (): WidgetAccessState => {
       }
       
       // Check for password change requirement
-      const requiresChange = (agentResult.data || []).some((agent: any) => agent.password_change_required === true);
+      const requiresChange = (agentResult.data || []).some((agent) => agent.password_change_required === true);
       setNeedsPasswordChange(requiresChange);
 
       // Track widget IDs by access type
@@ -250,7 +251,7 @@ export const useWidgetAccess = (): WidgetAccessState => {
       }
 
       // Process agent/assigned widgets from the directly-fetched widget details
-      agentAssignedWidgets.forEach((widget: any) => {
+      agentAssignedWidgets.forEach((widget) => {
         // Skip if already owned
         if (ownedIds.has(widget.id)) {
           // Remove from agentIds if it was owned

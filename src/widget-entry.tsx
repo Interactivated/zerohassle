@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect, lazy, Suspense } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { WidgetLauncher } from "./components/widget/WidgetLauncher";
 // Compiled Tailwind/utility CSS is bundled into the JS as a string via Vite's
 // `?inline` query. We never import index.css normally because that would let
@@ -186,7 +186,7 @@ const WidgetRoot = ({ config, loadCss }: { config: ZeroHassleChatConfig; loadCss
 class ZeroHassleChatWidget {
   private container: HTMLDivElement | null = null;
   private shadowRoot: ShadowRoot | null = null;
-  private root: any = null;
+  private root: Root | null = null;
   private initialized = false;
   private test = false;
 

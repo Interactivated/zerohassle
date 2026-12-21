@@ -10,6 +10,9 @@ jobs:
   weekly-tests:
     name: Weekly Test Suite & Report
     runs-on: ubuntu-latest
+    env:
+      # Recipient of the weekly report; set as a repository secret.
+      TEST_REPORT_EMAIL: ${{ secrets.TEST_REPORT_EMAIL }}
     
     steps:
       - name: Checkout code
@@ -25,11 +28,14 @@ jobs:
 
       - name: Run tests with JSON output
         id: test
+        # The report must still be built and emailed when tests fail, so the
+        # exit code is recorded here and enforced by the last step of this job.
         run: |
-          bun run test --reporter=json > test-results.json 2>&1 || true
-          bun run test > test-output.txt 2>&1 || true
+          set +e
+          bun run test --reporter=json > test-results.json 2>&1
+          bun run test > test-output.txt 2>&1
           echo "exit_code=$?" >> $GITHUB_OUTPUT
-        continue-on-error: true
+          cat test-output.txt
 
       - name: Parse test results
         id: parse
@@ -122,6 +128,8 @@ jobs:
           echo "EOF" >> $GITHUB_OUTPUT
 
       - name: Send Email Report
+        # Skipped cleanly when the TEST_REPORT_EMAIL repository secret is not set.
+        if: ${{ env.TEST_REPORT_EMAIL != '' }}
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: ${{ secrets.SMTP_SERVER }}
@@ -129,8 +137,8 @@ jobs:
           username: ${{ secrets.SMTP_USERNAME }}
           password: ${{ secrets.SMTP_PASSWORD }}
           subject: "🧪 Weekly Test Report - ZeroHassle AI [${{ steps.parse.outputs.status == 'passed' && '✅ PASSED' || '❌ FAILED' }}]"
-          to: ops@example.com
-          from: ${{ secrets.SMTP_FROM || 'noreply@example.com' }}
+          to: ${{ env.TEST_REPORT_EMAIL }}
+          from: ${{ secrets.SMTP_FROM || 'noreply@zerohassle.ai' }}
           html_body: file://report.html
           priority: ${{ steps.parse.outputs.status == 'failed' && 'high' || 'normal' }}
 
@@ -156,4 +164,12 @@ jobs:
           echo "| Passed | ${{ steps.parse.outputs.passed }} |" >> $GITHUB_STEP_SUMMARY
           echo "| Failed | ${{ steps.parse.outputs.failed }} |" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "📧 Email report sent to ops@example.com" >> $GITHUB_STEP_SUMMARY
+          echo "📧 Email report sent to the configured recipient" >> $GITHUB_STEP_SUMMARY
+
+      - name: Fail the run when tests failed
+        if: always()
+        run: |
+          if [ "${{ steps.test.outputs.exit_code }}" != "0" ]; then
+            echo "Unit tests failed (exit code ${{ steps.test.outputs.exit_code }})"
+            exit 1
+          fi

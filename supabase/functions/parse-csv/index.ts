@@ -4,11 +4,13 @@ import { adminCorsHeaders, handleCorsPreflightRequest } from "../_shared/cors.ts
 import { generateEmbedding } from "../_shared/embeddings.ts";
 import { flattenRowToText } from "../_shared/chunking.ts";
 import { parseTabularContent } from "../_shared/csv-parser.ts";
+import { requireAuth } from "../_shared/auth.ts";
+import { verifyUserWidgetManageAccess } from "../_shared/security.ts";
 
 // Sanitize cell value to prevent CSV formula injection attacks
 function sanitizeCell(value: string): string {
   const trimmed = value.trim();
-  if (/^[=+@\-]/.test(trimmed)) {
+  if (/^[=+@-]/.test(trimmed)) {
     return "'" + trimmed.substring(0, 999);
   }
   return trimmed.substring(0, 1000);
@@ -26,6 +28,21 @@ serve(async (req) => {
 
     if (!csvContent || !widgetId || !fileName) {
       throw new Error('Missing required fields: csvContent, widgetId, or fileName');
+    }
+
+    // This function writes with the service role, so the caller must be a
+    // signed-in user who manages this widget (owner, assigned user or admin).
+    const supabaseClient = createClient(
+      Deno.env.get('SUPABASE_URL') ?? '',
+      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+    );
+    const authResult = await requireAuth(req, { supabaseClient, corsHeaders: adminCorsHeaders });
+    if ('response' in authResult) return authResult.response;
+    if (typeof widgetId !== 'string' || !(await verifyUserWidgetManageAccess(supabaseClient, authResult.user.id, widgetId))) {
+      return new Response(
+        JSON.stringify({ error: 'You do not have access to this widget' }),
+        { status: 403, headers: { ...adminCorsHeaders, 'Content-Type': 'application/json' } }
+      );
     }
 
     // Validate file size (5MB limit per chunk)
@@ -79,12 +96,6 @@ serve(async (req) => {
 
     console.log(`Parsed ${rows.length} data rows`);
 
-    // Initialize Supabase client
-    const supabaseClient = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
-    );
-
     // Only delete existing data on the FIRST chunk (append=false or not set)
     if (!append) {
       const { error: deleteError } = await supabaseClient
@@ -97,20 +108,24 @@ serve(async (req) => {
       }
     }
 
-    // Fetch widget's custom AI key for embedding
-    const { data: widgetConfig } = await supabaseClient
-      .from('widget_configurations')
-      .select('custom_ai_api_key, custom_ai_provider')
-      .eq('id', widgetId)
-      .maybeSingle();
-
-    const customApiKey = widgetConfig?.custom_ai_api_key || null;
-    const customProvider = widgetConfig?.custom_ai_provider || null;
-    let fallbackEmbeddingCount = 0;
-    let customKeyDisabled = false;
-
     const INLINE_EMBEDDING_ROW_LIMIT = 200; // per-chunk limit (small since chunks are ~500 rows)
     const shouldGenerateInlineEmbeddings = rows.length <= INLINE_EMBEDDING_ROW_LIMIT;
+
+    // The widget's own AI key is only read when this chunk is embedded inline;
+    // larger chunks defer embeddings and never need it.
+    let customApiKey: string | null = null;
+    let customProvider: string | null = null;
+    if (shouldGenerateInlineEmbeddings) {
+      const { data: widgetConfig } = await supabaseClient
+        .from('widget_configurations')
+        .select('custom_ai_api_key, custom_ai_provider')
+        .eq('id', widgetId)
+        .maybeSingle();
+      customApiKey = widgetConfig?.custom_ai_api_key || null;
+      customProvider = widgetConfig?.custom_ai_provider || null;
+    }
+    let fallbackEmbeddingCount = 0;
+    let customKeyDisabled = false;
 
     // Insert rows in batches
     const INSERT_BATCH_SIZE = shouldGenerateInlineEmbeddings ? 20 : 500;

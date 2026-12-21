@@ -8,6 +8,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.74.0';
 import { corsHeaders, handleCorsPreflightRequest, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP } from "../_shared/cors.ts";
 import { sanitizePlainText } from "../_shared/validation.ts";
+import { requireCronOrAdmin } from "../_shared/internal-auth.ts";
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
@@ -28,6 +29,10 @@ Deno.serve(async (req) => {
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
+
+    // Scheduled job: only the cron secret (or an administrator) may run it.
+    const access = await requireCronOrAdmin(req, supabase);
+    if ('response' in access) return access.response;
 
     console.log('[refresh-gemini-caches] Starting cache refresh check...');
 

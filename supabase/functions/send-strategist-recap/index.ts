@@ -1,26 +1,38 @@
 // Strategist booking recap: when schedule_callback fires, summarize the chat
-// for Roy via Resend. Idempotent per conversation via chat_conversations.recap_sent_at.
+// for the widget's lead recipient via Resend. Idempotent per conversation via chat_conversations.recap_sent_at.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.4";
 import { Resend } from "https://esm.sh/resend@2.0.0";
 import { loadEmailBrand } from "../_shared/emailBrand.ts";
+import { authorizeConversationCaller } from "../_shared/conversation-access.ts";
+import { errorMessage } from "../_shared/errors.ts";
+import { widgetCorsHeaders } from "../_shared/cors.ts";
+import { escapeHtml } from "../_shared/html.ts";
+import { resolveRecapRecipient, resolveRecapSender } from "./recipients.ts";
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-};
-
-const RECAP_TO = "ops@example.com";
-const RECAP_FROM = "Interactivated Strategist <ops@example.com>";
-
-const escapeHtml = (s: string) =>
-  s.replace(/[&<>"']/g, (c) =>
-    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[c]!)
-  );
+// The widget calls this from the browser with its signed visitor session, so
+// the session header must be allowed in the preflight.
+const corsHeaders = widgetCorsHeaders;
 
 interface RecapPayload {
   conversationId: string;
   widgetId?: string;
   triggerReason?: string;
+}
+
+/** The pre-call brief the model extracts from the transcript. */
+interface RecapExtraction {
+  lead_name: string | null;
+  lead_email: string | null;
+  what_they_want: string;
+  current_stage: string;
+  main_challenge: string;
+  urgency_level: string;
+  quality_signals: string[];
+  key_statements: string[];
+  risks: string[];
+  opportunities: string[];
+  first_call_angle: string;
+  lead_quality: string;
 }
 
 Deno.serve(async (req) => {
@@ -41,6 +53,16 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
     );
+
+    // The recap contains the full transcript: only the chat function itself,
+    // the conversation's visitor, or the widget's team may trigger it.
+    const caller = await authorizeConversationCaller(req, supabase, String(conversationId));
+    if (!caller.allowed) {
+      return new Response(JSON.stringify({ error: "Unauthorized" }), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
     // Idempotency: skip if already sent for this conversation
     const { data: convo, error: convoErr } = await supabase
@@ -86,7 +108,7 @@ Deno.serve(async (req) => {
 
     // Call Lovable AI for structured extraction
     const lovableKey = Deno.env.get("LOVABLE_API_KEY");
-    let extracted: any = {
+    let extracted: RecapExtraction = {
       lead_name: null,
       lead_email: null,
       what_they_want: triggerReason || "Not specified",
@@ -325,18 +347,27 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Tenant's configured lead recipient replaces the legacy recipient when set.
-    let recapTo = RECAP_TO;
+    // Recipient: the tenant's lead recipient, else the installation-wide
+    // STRATEGIST_RECAP_TO secret, else the widget's admin address.
     const recapWidgetId = convo.widget_id || widgetId;
+    let widgetRecipients: { lead_recipient_email?: string | null; admin_email?: string | null } | null = null;
     if (recapWidgetId) {
-      const { data: wc } = await supabase.from("widget_configurations").select("lead_recipient_email").eq("id", recapWidgetId).maybeSingle();
-      if (wc?.lead_recipient_email) recapTo = wc.lead_recipient_email;
+      const { data: wc } = await supabase.from("widget_configurations").select("lead_recipient_email, admin_email").eq("id", recapWidgetId).maybeSingle();
+      widgetRecipients = wc;
+    }
+    const recapTo = resolveRecapRecipient(widgetRecipients, Deno.env.get("STRATEGIST_RECAP_TO"));
+    if (!recapTo) {
+      console.error("[recap] no recipient configured (lead_recipient_email, STRATEGIST_RECAP_TO or admin_email)");
+      return new Response(JSON.stringify({ error: "no recap recipient configured" }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
     }
 
     const recapBrand = await loadEmailBrand(supabase, recapWidgetId);
     const resend = new Resend(resendKey);
     const sendResult = await resend.emails.send({
-      from: recapBrand.from(RECAP_FROM),
+      from: recapBrand.from(resolveRecapSender(Deno.env.get("STRATEGIST_RECAP_FROM"))),
       ...(recapBrand.replyTo ? { reply_to: recapBrand.replyTo } : {}),
       to: [recapTo],
       subject,
@@ -363,9 +394,9 @@ Deno.serve(async (req) => {
       JSON.stringify({ status: "sent", emailId: sendResult.data?.id, leadQuality: extracted.lead_quality }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
-  } catch (e: any) {
+  } catch (e) {
     console.error("[recap] fatal", e);
-    return new Response(JSON.stringify({ error: e.message || "unknown" }), {
+    return new Response(JSON.stringify({ error: errorMessage(e) || "unknown" }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });

@@ -4,6 +4,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { Resend } from "https://esm.sh/resend@2.0.0";
 import { logEmailSuccess, logEmailFailure } from "../_shared/email-logger.ts";
 import { adminCorsHeaders, handleCorsPreflightRequest } from "../_shared/cors.ts";
+import { requireCronOrAdmin } from "../_shared/internal-auth.ts";
 
 const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
 
@@ -76,7 +77,7 @@ function generateRenewalReminderEmail(
           <tr>
             <td style="background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); padding: 32px 30px; text-align: center;">
               <div style="margin-bottom: 16px;">
-                <img src="https://your-domain.example/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto;" />
+                <img src="https://zerohassle.ai/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto;" />
               </div>
               <h1 style="margin: 0; color: #ffffff; font-size: 24px; font-weight: 700;">Upcoming Subscription Renewal</h1>
               <p style="margin: 8px 0 0; color: rgba(255, 255, 255, 0.9); font-size: 14px;">Your ${plan.name} plan renews tomorrow</p>
@@ -125,7 +126,7 @@ function generateRenewalReminderEmail(
               </p>
 
               <div style="text-align: center; margin: 30px 0;">
-                <a href="https://your-domain.example/widget?tab=subscription" style="display: inline-block; background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;">Manage Subscription</a>
+                <a href="https://zerohassle.ai/widget?tab=subscription" style="display: inline-block; background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;">Manage Subscription</a>
               </div>
 
               <p style="margin: 25px 0 0; color: #6b7280; font-size: 14px; line-height: 1.6; text-align: center;">
@@ -154,17 +155,21 @@ serve(async (req: Request) => {
     return handleCorsPreflightRequest(adminCorsHeaders);
   }
 
+  const supabaseAdmin = createClient(
+    Deno.env.get("SUPABASE_URL") ?? "",
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+    { auth: { persistSession: false } },
+  );
+
+  // Scheduled job: only the cron secret (or an administrator) may run it.
+  const access = await requireCronOrAdmin(req, supabaseAdmin, adminCorsHeaders);
+  if ("response" in access) return access.response;
+
   logStep("Starting renewal reminder check");
 
   try {
     const stripeKey = Deno.env.get("STRIPE_SECRET_KEY");
     if (!stripeKey) throw new Error("STRIPE_SECRET_KEY is not set");
-
-    const supabaseAdmin = createClient(
-      Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
-      { auth: { persistSession: false } },
-    );
 
     const stripe = new Stripe(stripeKey, { apiVersion: "2025-08-27.basil" });
 
@@ -264,7 +269,7 @@ serve(async (req: Request) => {
         const html = generateRenewalReminderEmail(displayName, sub.plan_type, interval, amountFormatted, renewalDate);
 
         const emailResult = await resend.emails.send({
-          from: "ZeroHassle AI <noreply@example.com>",
+          from: "ZeroHassle AI <noreply@zerohassle.ai>",
           to: [email],
           subject,
           html,

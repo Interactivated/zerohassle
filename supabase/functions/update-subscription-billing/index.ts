@@ -5,7 +5,7 @@ import { adminCorsHeaders, handleCorsPreflightRequest, enforceRateLimit, RATE_LI
 import { sanitizePlainText } from "../_shared/validation.ts";
 import { requireAdminAuth } from "../_shared/auth.ts";
 
-const logStep = (step: string, details?: any) => {
+const logStep = (step: string, details?: unknown) => {
   const detailsStr = details ? ` - ${JSON.stringify(details).substring(0, 200)}...` : '';
   console.log(`[UPDATE-SUBSCRIPTION-BILLING] ${step}${detailsStr}`);
 };

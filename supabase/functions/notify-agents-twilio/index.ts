@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.0";
 import { adminCorsHeaders, handleCorsPreflightRequest } from "../_shared/cors.ts";
+import { isInternalServiceRequest, internalAuthHeaders } from "../_shared/internal-auth.ts";
 
 interface NotifyAgentsRequest {
   widgetId: string;
@@ -16,10 +17,8 @@ serve(async (req) => {
   }
 
   // SECURITY: Validate internal service-to-service authentication
-  const internalSecret = req.headers.get('x-internal-secret');
-  const expectedSecret = Deno.env.get('INTERNAL_SERVICE_SECRET');
-  
-  if (!expectedSecret || internalSecret !== expectedSecret) {
+  // (service role key as bearer token, or INTERNAL_SERVICE_SECRET; compared in constant time)
+  if (!(await isInternalServiceRequest(req))) {
     console.error('[notify-agents-twilio] Unauthorized: invalid or missing internal secret');
     return new Response(
       JSON.stringify({ error: 'Unauthorized' }),
@@ -146,9 +145,7 @@ serve(async (req) => {
         if (shouldSendSms) {
           try {
             const { error: smsError } = await supabase.functions.invoke('send-twilio-notification', {
-              headers: {
-                'x-internal-secret': Deno.env.get('INTERNAL_SERVICE_SECRET') || '',
-              },
+              headers: internalAuthHeaders(),
               body: {
                 type: 'sms',
                 to: prefs.sms_phone_number,
@@ -181,9 +178,7 @@ serve(async (req) => {
         if (shouldSendWhatsApp) {
           try {
             const { error: waError } = await supabase.functions.invoke('send-twilio-notification', {
-              headers: {
-                'x-internal-secret': Deno.env.get('INTERNAL_SERVICE_SECRET') || '',
-              },
+              headers: internalAuthHeaders(),
               body: {
                 type: 'whatsapp',
                 to: prefs.whatsapp_phone_number,

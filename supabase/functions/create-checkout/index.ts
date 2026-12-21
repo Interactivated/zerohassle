@@ -4,7 +4,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
 import { adminCorsHeaders, handleCorsPreflightRequest, corsResponse, corsErrorResponse, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP } from "../_shared/cors.ts";
 import { requireAuth } from "../_shared/auth.ts";
 
-const logStep = (step: string, details?: any) => {
+const logStep = (step: string, details?: unknown) => {
   const detailsStr = details ? ` - ${JSON.stringify(details)}` : '';
   console.log(`[CREATE-CHECKOUT] ${step}${detailsStr}`);
 };
@@ -12,17 +12,17 @@ const logStep = (step: string, details?: any) => {
 // Price ID to plan mapping
 const PRICE_TO_PLAN: Record<string, { plan: string; limit: number }> = {
   // Pro monthly
-  "price_PRO_MONTHLY_ALT": { plan: "pro", limit: 3 },
-  "price_PLUS_MONTHLY": { plan: "pro", limit: 3 },
+  "price_1RQS0WDKJfcG5yMXgOVPJiHY": { plan: "pro", limit: 3 },
+  "price_1SqYQtIzPLuAYVY4IVOZ4zFz": { plan: "pro", limit: 3 },
   // Pro annual
-  "price_PRO_ANNUAL_ALT": { plan: "pro", limit: 3 },
-  "price_PRO_ANNUAL_ALT2": { plan: "pro", limit: 3 },
+  "price_1RQS17DKJfcG5yMX9zQDgIb4": { plan: "pro", limit: 3 },
+  "price_1SqYSWIzPLuAYVY4cRz8kpXd": { plan: "pro", limit: 3 },
   // Plus monthly
-  "price_PLUS_MONTHLY_ALT": { plan: "plus", limit: 5 },
-  "price_PLUS_MONTHLY_ALT2": { plan: "plus", limit: 5 },
+  "price_1RQS1tDKJfcG5yMXeZHJHHcL": { plan: "plus", limit: 5 },
+  "price_1SqYTdIzPLuAYVY4WlqLT9rD": { plan: "plus", limit: 5 },
   // Plus annual
-  "price_PLUS_ANNUAL_ALT": { plan: "plus", limit: 5 },
-  "price_PLUS_ANNUAL_ALT2": { plan: "plus", limit: 5 },
+  "price_1RQS27DKJfcG5yMXoeSCFGDU": { plan: "plus", limit: 5 },
+  "price_1SqYUUIzPLuAYVY4QTYvQ0Ll": { plan: "plus", limit: 5 },
 };
 
 serve(async (req) => {

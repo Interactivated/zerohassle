@@ -90,7 +90,7 @@ serve(async (req) => {
     console.log('[assign-ticket] Authorization passed:', { isAdmin, isOwner, isAgent, isAssigned });
 
     // Update the ticket with assigned agent info
-    const updateData: any = {
+    const updateData: Record<string, unknown> = {
       assigned_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
@@ -124,7 +124,7 @@ serve(async (req) => {
     if (sendNotification && agentEmail) {
       try {
         await resend.emails.send({
-          from: 'Support System <noreply@example.com>',
+          from: 'Support System <noreply@zerohassle.ai>',
           to: [agentEmail],
           subject: `Ticket Assigned: ${ticket.ticket_number} - ${ticket.subject}`,
           html: `

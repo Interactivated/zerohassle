@@ -2,11 +2,12 @@ import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
 import { Resend } from "https://esm.sh/resend@2.0.0";
 import { adminCorsHeaders, handleCorsPreflightRequest } from "../_shared/cors.ts";
+import { cronAuthHeaders } from "../_shared/internal-auth.ts";
 
 const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
 const TRIAL_DAYS = 3;
 
-const logStep = (step: string, details?: any) => {
+const logStep = (step: string, details?: unknown) => {
   const detailsStr = details ? ` - ${JSON.stringify(details)}` : '';
   console.log(`[ADMIN-TEST-ACTIONS] ${step}${detailsStr}`);
 };
@@ -32,7 +33,7 @@ const generateWarningEmail = (displayName: string, daysLeft: number) => {
           <tr>
             <td style="background: linear-gradient(135deg, ${urgencyColor} 0%, #22C55E 100%); padding: 40px 30px; text-align: center;">
               <div style="margin-bottom: 20px;">
-                <img src="https://your-domain.example/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto;" />
+                <img src="https://zerohassle.ai/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto;" />
               </div>
               <h1 style="margin: 0; color: #ffffff; font-size: 28px; font-weight: 700;">Your Trial Ends ${urgencyText.charAt(0).toUpperCase() + urgencyText.slice(1)}</h1>
               <p style="margin: 10px 0 0; color: rgba(255, 255, 255, 0.9); font-size: 16px;">${daysLeft} day${daysLeft > 1 ? 's' : ''} remaining</p>
@@ -83,7 +84,7 @@ const generateWarningEmail = (displayName: string, daysLeft: number) => {
               </div>
               
               <div style="text-align: center; margin: 30px 0;">
-                <a href="https://your-domain.example/widget?tab=subscription" style="display: inline-block; background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;">Choose Your Plan</a>
+                <a href="https://zerohassle.ai/widget?tab=subscription" style="display: inline-block; background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;">Choose Your Plan</a>
               </div>
               
               <p style="margin: 25px 0 0; color: #6b7280; font-size: 14px; line-height: 1.6; text-align: center;">
@@ -124,7 +125,7 @@ const generateExpiredEmail = (displayName: string) => `
           <tr>
             <td style="background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); padding: 40px 30px; text-align: center;">
               <div style="margin-bottom: 20px;">
-                <img src="https://your-domain.example/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto;" />
+                <img src="https://zerohassle.ai/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto;" />
               </div>
               <h1 style="margin: 0; color: #ffffff; font-size: 28px; font-weight: 700;">Your Trial Has Ended</h1>
             </td>
@@ -152,7 +153,7 @@ const generateExpiredEmail = (displayName: string) => `
               </p>
               
               <div style="text-align: center; margin: 30px 0;">
-                <a href="https://your-domain.example/widget?tab=subscription" style="display: inline-block; background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;">Upgrade to Pro</a>
+                <a href="https://zerohassle.ai/widget?tab=subscription" style="display: inline-block; background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;">Upgrade to Pro</a>
               </div>
             </td>
           </tr>
@@ -224,7 +225,7 @@ serve(async (req) => {
         // Send 3-day warning
         try {
           await resend.emails.send({
-            from: "ZeroHassle AI <noreply@example.com>",
+            from: "ZeroHassle AI <noreply@zerohassle.ai>",
             to: [email],
             subject: "[TEST] Your ZeroHassle AI trial ends in 3 days",
             html: generateWarningEmail(displayName, 3),
@@ -238,7 +239,7 @@ serve(async (req) => {
         // Send 2-day warning
         try {
           await resend.emails.send({
-            from: "ZeroHassle AI <noreply@example.com>",
+            from: "ZeroHassle AI <noreply@zerohassle.ai>",
             to: [email],
             subject: "[TEST] Your ZeroHassle AI trial ends in 2 days",
             html: generateWarningEmail(displayName, 2),
@@ -252,7 +253,7 @@ serve(async (req) => {
         // Send 1-day warning (most urgent)
         try {
           await resend.emails.send({
-            from: "ZeroHassle AI <noreply@example.com>",
+            from: "ZeroHassle AI <noreply@zerohassle.ai>",
             to: [email],
             subject: "[TEST] ⚠️ Your ZeroHassle AI trial ends tomorrow!",
             html: generateWarningEmail(displayName, 1),
@@ -266,7 +267,7 @@ serve(async (req) => {
         // Send expired email
         try {
           await resend.emails.send({
-            from: "ZeroHassle AI <noreply@example.com>",
+            from: "ZeroHassle AI <noreply@zerohassle.ai>",
             to: [email],
             subject: "[TEST] Your ZeroHassle AI trial has ended",
             html: generateExpiredEmail(displayName),
@@ -358,7 +359,7 @@ serve(async (req) => {
 
       case "trigger_daily_recap": {
         // Invoke the send-daily-recap function
-        const { error } = await supabase.functions.invoke("send-daily-recap");
+        const { error } = await supabase.functions.invoke("send-daily-recap", { headers: cronAuthHeaders() });
         if (error) throw error;
 
         logStep("Daily recap triggered");
@@ -400,10 +401,10 @@ serve(async (req) => {
         let widgetLimit = 3;
         
         if (priceId) {
-          if (priceId.includes("plus") || priceId === "price_PLUS_MONTHLY_ALT" || priceId === "price_PLUS_ANNUAL_ALT") {
+          if (priceId.includes("plus") || priceId === "price_1RQS1tDKJfcG5yMXeZHJHHcL" || priceId === "price_1RQS27DKJfcG5yMXoeSCFGDU") {
             newPlan = "plus";
             widgetLimit = 5;
-          } else if (priceId.includes("pro") || priceId === "price_PRO_MONTHLY_ALT" || priceId === "price_PRO_ANNUAL_ALT") {
+          } else if (priceId.includes("pro") || priceId === "price_1RQS0WDKJfcG5yMXgOVPJiHY" || priceId === "price_1RQS17DKJfcG5yMX9zQDgIb4") {
             newPlan = "pro";
             widgetLimit = 3;
           }

@@ -7,8 +7,8 @@ import {
 describe("normalizeMessageContent", () => {
   it("should return empty content unchanged", () => {
     expect(normalizeMessageContent("")).toBe("");
-    expect(normalizeMessageContent(null as any)).toBe(null);
-    expect(normalizeMessageContent(undefined as any)).toBe(undefined);
+    expect(normalizeMessageContent(null as unknown as string)).toBe(null);
+    expect(normalizeMessageContent(undefined as unknown as string)).toBe(undefined);
   });
 
   it("should return single line content unchanged", () => {

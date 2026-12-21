@@ -7,22 +7,23 @@ import {
 } from "../_shared/tenantBranding.ts";
 import { loadEmailBrand } from "../_shared/emailBrand.ts";
 import { withTurnTracking } from "./turns.ts";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.74.0";
 
 const SCHED = {
   mon: [{ open: '13:00', close: '18:00' }], tue: [{ open: '10:00', close: '18:00' }], wed: [{ open: '10:00', close: '18:00' }],
   thu: [{ open: '10:00', close: '18:00' }], fri: [{ open: '10:00', close: '18:00' }], sat: [{ open: '10:00', close: '17:00' }], sun: [],
 };
-const EXAMPLE_SHOP = {
-  id: '00000000-0000-4000-8000-000000000003', domain: 'example-shop.test', ai_name: 'Example Shop Assistant',
-  brand_name: 'Example Shop', white_label: true, human_handoff_enabled: false, support_online: false,
+const BABASHOP = {
+  id: '53fcff50-ceaf-48d4-a5c7-772bcf1e6b95', domain: 'babashop.nl', ai_name: 'Babashop Assistant',
+  brand_name: 'Babashop', white_label: true, human_handoff_enabled: false, support_online: false,
   support_timezone: 'Europe/Amsterdam', support_schedule: SCHED,
-  schedule_label: 'Shop and phone hours',
-  privacy_url: 'https://example-shop.test/voorwaarden', terms_url: 'https://example-shop.test/voorwaarden',
-  lead_recipient_email: 'shop@example-shop.test', email_from_name: 'Example Shop', email_reply_to: 'shop@example-shop.test',
+  schedule_label: 'Openingstijden winkel en telefoon (043-3253902)',
+  privacy_url: 'https://www.babashop.nl/voorwaarden', terms_url: 'https://www.babashop.nl/voorwaarden',
+  lead_recipient_email: 'shop@babashop.nl', email_from_name: 'Babashop', email_reply_to: 'shop@babashop.nl',
   appointment_calendar_link: null,
 };
-const ZH = { domain: 'your-domain.example', white_label: false, support_online: true, support_hours: 'Monday-Friday, 9am-5pm EST', appointment_calendar_link: null };
-const at = (iso: string) => computeSupportStatus(EXAMPLE_SHOP, new Date(iso));
+const ZH = { domain: 'zerohassle.ai', white_label: false, support_online: true, support_hours: 'Monday-Friday, 9am-5pm EST', appointment_calendar_link: null };
+const at = (iso: string) => computeSupportStatus(BABASHOP, new Date(iso));
 const noZH = (s: string) => !/zero\s?-?hassle/i.test(s);
 
 // ---- a. schedule ----
@@ -57,15 +58,16 @@ Deno.test('a8 no schedule → support_online + stored support_hours unchanged', 
 // ---- b. tools ----
 const TOOL_NAMES = ['create_support_ticket', 'send_email_summary', 'request_human_support', 'lookup_tickets', 'recover_tickets',
   'verify_ticket_otp', 'close_conversation', 'submit_rating', 'schedule_callback'];
+type TenantFixture = Parameters<typeof computeSupportStatus>[0] & Parameters<typeof schedulingAvailableFor>[0] & { human_handoff_enabled?: boolean | null };
 const TOOLS = TOOL_NAMES.map((name) => ({ type: 'function', function: { name } }));
-const toolsFor = (cfg: any, now: Date) => {
+const toolsFor = (cfg: TenantFixture, now: Date) => {
   const st = computeSupportStatus(cfg, now);
   return filterToolsForTenant(TOOLS, { agentsOnline: st.agentsOnline, handoffEnabled: cfg.human_handoff_enabled !== false, schedulingAvailable: schedulingAvailableFor(cfg) })
     .map((t) => t.function.name);
 };
 for (const [label, iso] of [['open', '2026-12-09T12:00:00Z'], ['closed', '2026-12-13T11:00:00Z']]) {
-  Deno.test(`b1 Example Shop (${label}): no request_human_support; ticket + email summary present`, () => {
-    const names = toolsFor(EXAMPLE_SHOP, new Date(iso));
+  Deno.test(`b1 Babashop (${label}): no request_human_support; ticket + email summary present`, () => {
+    const names = toolsFor(BABASHOP, new Date(iso));
     assertFalse(names.includes('request_human_support'));
     assert(names.includes('create_support_ticket')); assert(names.includes('send_email_summary'));
     assertFalse(names.includes('schedule_callback')); // white-label, no calendar link
@@ -76,41 +78,57 @@ Deno.test('b2 online tenant without schedule → identical tool list to before',
 });
 
 // ---- c. idempotency with a fake Supabase client ----
-function fakeDb(init: Record<string, any[]> = {}) {
-  const tables: Record<string, any[]> = { chat_turns: [], chat_messages: [], chat_conversations: [], ...init };
+type Row = Record<string, unknown>;
+type Outcome = { data: unknown; error: unknown };
+interface FakeQuery extends PromiseLike<Outcome> {
+  __err?: { code: string };
+  select(): FakeQuery;
+  eq(column: string, value: unknown): FakeQuery;
+  neq(column: string, value: unknown): FakeQuery;
+  is(column: string, value: unknown): FakeQuery;
+  gte(column: string, value: string): FakeQuery;
+  order(column: string, options?: { ascending?: boolean }): FakeQuery;
+  limit(count: number): FakeQuery;
+  insert(row: Row): FakeQuery;
+  update(patch: Row): FakeQuery;
+  maybeSingle(): Promise<Outcome>;
+}
+function fakeDb(init: Record<string, Row[]> = {}) {
+  const tables: Record<string, Row[]> = { chat_turns: [], chat_messages: [], chat_conversations: [], ...init };
   let seq = 0;
   const from = (name: string) => {
     const rows = tables[name] ||= [];
-    let filters: Array<(r: any) => boolean> = []; let mode: 'select' | 'update' | 'insert' = 'select'; let patch: any = null; let inserted: any = null;
+    const filters: Array<(r: Row) => boolean> = []; let mode: 'select' | 'update' | 'insert' = 'select'; let patch: Row | null = null; let inserted: Row | null = null;
     let order: { col: string; asc: boolean } | null = null; let lim = Infinity;
-    const run = () => {
+    const run = (): Outcome => {
       if (mode === 'insert') return { data: inserted, error: null };
       let hit = rows.filter((r) => filters.every((f) => f(r)));
       if (mode === 'update') { hit.forEach((r) => Object.assign(r, patch)); }
-      if (order) hit = [...hit].sort((a, b) => (a[order!.col] > b[order!.col] ? 1 : -1) * (order!.asc ? 1 : -1));
+      if (order) hit = [...hit].sort((a, b) => (String(a[order!.col]) > String(b[order!.col]) ? 1 : -1) * (order!.asc ? 1 : -1));
       return { data: hit.slice(0, lim), error: null };
     };
-    const q: any = {
-      select: () => q, eq: (c: string, v: any) => (filters.push((r) => r[c] === v), q), neq: (c: string, v: any) => (filters.push((r) => r[c] !== v), q),
-      is: (c: string, v: any) => (filters.push((r) => (r[c] ?? null) === v), q), gte: (c: string, v: any) => (filters.push((r) => r[c] >= v), q),
-      order: (col: string, o: any) => (order = { col, asc: o?.ascending !== false }, q), limit: (n: number) => (lim = n, q),
-      insert: (row: any) => {
+    const q: FakeQuery = {
+      select: () => q, eq: (c, v) => (filters.push((r) => r[c] === v), q), neq: (c, v) => (filters.push((r) => r[c] !== v), q),
+      is: (c, v) => (filters.push((r) => (r[c] ?? null) === v), q), gte: (c, v) => (filters.push((r) => String(r[c]) >= v), q),
+      order: (col, o) => (order = { col, asc: o?.ascending !== false }, q), limit: (n) => (lim = n, q),
+      insert: (row) => {
         mode = 'insert';
         if (rows.some((r) => r.conversation_id === row.conversation_id && r.client_message_id === row.client_message_id)) {
           inserted = null; q.__err = { code: '23505' }; return q;
         }
         inserted = { id: `t${++seq}`, attempts: 1, updated_at: new Date().toISOString(), ...row }; rows.push(inserted); return q;
       },
-      update: (p: any) => (mode = 'update', patch = p, q),
+      update: (p) => (mode = 'update', patch = p, q),
       maybeSingle: async () => { if (q.__err) return { data: null, error: q.__err }; const r = run(); return { data: Array.isArray(r.data) ? r.data[0] ?? null : r.data, error: null }; },
-      then: (res: any, rej: any) => Promise.resolve(run()).then(res, rej),
+      then: (res, rej) => Promise.resolve(run()).then(res, rej),
     };
     return q;
   };
-  return { tables, client: { from } };
+  // The fake implements only the calls turn tracking makes.
+  return { tables, client: { from } as unknown as SupabaseClient };
 }
 const req = (cmid: string) => new Request('http://x/ai-chat', { method: 'POST', body: JSON.stringify({ message: 'hoi', conversationId: 'c1', clientMessageId: cmid }) });
-const modelReply = (db: any, text: string) => async () => {
+const modelReply = (db: ReturnType<typeof fakeDb>, text: string) => async () => {
   db.tables.chat_messages.push({ id: `m${db.tables.chat_messages.length + 1}`, conversation_id: 'c1', role: 'assistant', is_human_agent: false, content: text, created_at: new Date(Date.now() + 5).toISOString() });
   return new Response(JSON.stringify({ response: text }), { headers: { 'Content-Type': 'application/json' } });
 };
@@ -173,49 +191,49 @@ Deno.test('d3 fillEmailArg fills missing tool emails, keeps given ones', () => {
   assertEquals(fillEmailArg('send_email_summary', { user_email: 'other@example.com' }, 'test.visitor@example.com').user_email, 'other@example.com');
 });
 
-// ---- e. white-label (Example Shop) ----
-const example-shopTenantPrompt = (lang: string) => {
-  const st = computeSupportStatus(EXAMPLE_SHOP, new Date('2026-12-09T12:00:00Z'));
-  return [buildWhiteLabelBlock(EXAMPLE_SHOP), `${EXAMPLE_SHOP.schedule_label}: ${st.hoursText(lang)}`,
-    `Consent example: ${buildConsentNotice(EXAMPLE_SHOP, lang)}`, buildKnownEmailBlock(['test.visitor@example.com'], st.agentsOnline)].join('\n');
+// ---- e. white-label (Babashop) ----
+const babashopTenantPrompt = (lang: string) => {
+  const st = computeSupportStatus(BABASHOP, new Date('2026-12-09T12:00:00Z'));
+  return [buildWhiteLabelBlock(BABASHOP), `${BABASHOP.schedule_label}: ${st.hoursText(lang)}`,
+    `Consent example: ${buildConsentNotice(BABASHOP, lang)}`, buildKnownEmailBlock(['test.visitor@example.com'], st.agentsOnline)].join('\n');
 };
 for (const lang of ['nl', 'en']) {
-  Deno.test(`e1 Example Shop tenant prompt blocks (${lang}): no zerohassle / hubspot`, () => {
-    const p = example-shopTenantPrompt(lang);
-    assert(noZH(p), p); assertFalse(/hubspot/i.test(p)); assert(p.includes('Example Shop'));
+  Deno.test(`e1 Babashop tenant prompt blocks (${lang}): no zerohassle / roy117 / hubspot`, () => {
+    const p = babashopTenantPrompt(lang);
+    assert(noZH(p), p); assertFalse(/roy117|hubspot/i.test(p)); assert(p.includes('Babashop'));
     assertFalse(p.includes('request_human_support'));
   });
 }
 for (const lang of ['nl', 'en', 'de', 'fr']) {
-  Deno.test(`e2 consent notice (${lang}) links example-shop.test/voorwaarden, no zerohassle`, () => {
-    const n = buildConsentNotice(EXAMPLE_SHOP, lang); assert(n.includes('example-shop.test/voorwaarden')); assert(noZH(n));
+  Deno.test(`e2 consent notice (${lang}) links babashop.nl/voorwaarden, no zerohassle`, () => {
+    const n = buildConsentNotice(BABASHOP, lang); assert(n.includes('babashop.nl/voorwaarden')); assert(noZH(n));
   });
 }
-Deno.test('e3 sanitizeBrandLeaks strips your-domain.example/privacy and renames ZeroHassle', () => {
-  const r = sanitizeBrandLeaks('Lees https://your-domain.example/privacy. ZeroHassle helpt je.', 'Example Shop');
-  assert(r.fired); assert(noZH(r.text)); assert(r.text.includes('Example Shop helpt je'));
+Deno.test('e3 sanitizeBrandLeaks strips zerohassle.ai/privacy and renames ZeroHassle', () => {
+  const r = sanitizeBrandLeaks('Lees https://zerohassle.ai/privacy. ZeroHassle helpt je.', 'Babashop');
+  assert(r.fired); assert(noZH(r.text)); assert(r.text.includes('Babashop helpt je'));
 });
-Deno.test('e4 get-widget-config branding for Example Shop', () => {
-  const f = widgetBrandingFields(EXAMPLE_SHOP);
-  assertEquals(f, { whiteLabel: true, brandName: 'Example Shop', privacyUrl: 'https://example-shop.test/voorwaarden', termsUrl: EXAMPLE_SHOP.terms_url ?? null, brandDisclosure: 'hidden' });
-  assertEquals(widgetBrandingFields({ ...EXAMPLE_SHOP, privacy_url: null }).privacyUrl, null);
+Deno.test('e4 get-widget-config branding for Babashop', () => {
+  const f = widgetBrandingFields(BABASHOP);
+  assertEquals(f, { whiteLabel: true, brandName: 'Babashop', privacyUrl: 'https://www.babashop.nl/voorwaarden', termsUrl: BABASHOP.terms_url ?? null, brandDisclosure: 'hidden' });
+  assertEquals(widgetBrandingFields({ ...BABASHOP, privacy_url: null }).privacyUrl, null);
 });
-Deno.test('e5 visitor email branding for Example Shop: no zerohassle except From-address fallback', async () => {
-  const fake = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: EXAMPLE_SHOP }) }) }) }) };
-  const b = await loadEmailBrand(fake, EXAMPLE_SHOP.id);
-  assertEquals(b.logoHtml('<img src="https://your-domain.example/logo.png">'), '');
-  assert(noZH(b.footerText)); assert(b.footerText.includes('Example Shop'));
-  const from = b.from('ZeroHassle Support <noreply@example.com>');
-  assertEquals(from, 'Example Shop <noreply@example.com>');
-  assert(noZH(from.replace(/<[^>]+>/, ''))); assertEquals(b.replyTo, 'shop@example-shop.test');
+Deno.test('e5 visitor email branding for Babashop: no zerohassle except From-address fallback', async () => {
+  const fake = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: BABASHOP }) }) }) }) };
+  const b = await loadEmailBrand(fake, BABASHOP.id);
+  assertEquals(b.logoHtml('<img src="https://zerohassle.ai/logo.png">'), '');
+  assert(noZH(b.footerText)); assert(b.footerText.includes('Babashop'));
+  const from = b.from('ZeroHassle Support <noreply@zerohassle.ai>');
+  assertEquals(from, 'Babashop <noreply@zerohassle.ai>');
+  assert(noZH(from.replace(/<[^>]+>/, ''))); assertEquals(b.replyTo, 'shop@babashop.nl');
 });
 
-// ---- f. non-white-label (your-domain.example) ----
-Deno.test('f1 your-domain.example keeps ZeroHassle consent link, sender and hours', () => {
-  const n = buildConsentNotice(ZH, 'en'); assert(n.includes('https://your-domain.example/privacy'));
-  assertEquals(privacyUrlOf(ZH), 'https://your-domain.example/privacy');
+// ---- f. non-white-label (zerohassle.ai) ----
+Deno.test('f1 zerohassle.ai keeps ZeroHassle consent link, sender and hours', () => {
+  const n = buildConsentNotice(ZH, 'en'); assert(n.includes('https://zerohassle.ai/privacy'));
+  assertEquals(privacyUrlOf(ZH), 'https://zerohassle.ai/privacy');
   assertEquals(buildWhiteLabelBlock(ZH), '');
-  assertEquals(emailSenderFor(ZH, 'ZeroHassle Chat Bot <ops@example.com>').from, 'ZeroHassle Chat Bot <ops@example.com>');
+  assertEquals(emailSenderFor(ZH, 'ZeroHassle Chat Bot <support@example.com>').from, 'ZeroHassle Chat Bot <support@example.com>');
   assert(schedulingAvailableFor(ZH)); // default HubSpot calendar stays offered
   assertEquals(widgetBrandingFields(ZH).whiteLabel, false);
 });

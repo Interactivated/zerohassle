@@ -32,7 +32,7 @@ interface AuditLogEntry {
   action_description: string;
   target_table: string | null;
   target_id: string | null;
-  metadata: Record<string, any>;
+  metadata: Record<string, unknown>;
   ip_address: string | null;
   user_agent: string | null;
   created_at: string;
@@ -71,9 +71,7 @@ export default function AdminAuditLog() {
         params.append('action_type', actionTypeFilter);
       }
 
-      const { data, error } = await supabase.functions.invoke('get-audit-logs', {
-        body: null,
-      });
+      const { data, error } = await supabase.functions.invoke('get-audit-logs');
 
       if (error) throw error;
 

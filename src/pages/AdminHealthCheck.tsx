@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { getErrorMessage } from "@/lib/errors";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { SEOHead } from "@/components/SEOHead";
@@ -90,11 +91,11 @@ export default function AdminHealthCheck() {
           description: `Overall status: ${data.status}`,
         });
       }
-    } catch (error: any) {
+    } catch (error) {
       console.error("Health check failed:", error);
       toast({
         title: "Health check failed",
-        description: error.message,
+        description: getErrorMessage(error),
         variant: "destructive",
       });
     } finally {

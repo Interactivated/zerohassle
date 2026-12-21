@@ -107,7 +107,7 @@ export const PushNotificationDebugPanel = () => {
       }
 
       // Check backend subscription
-      let backendInfo: DebugInfo["backend"] = { 
+      const backendInfo: DebugInfo["backend"] = { 
         hasSubscription: false, 
         subscriptionCount: 0,
         currentEndpointSynced: false 

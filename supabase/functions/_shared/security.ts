@@ -1,3 +1,5 @@
+import { table, type DbClient } from "./types.ts";
+
 export function normalizeDomain(input?: string | null): string | null {
   if (!input) return null;
   const trimmed = input.trim().toLowerCase();
@@ -33,41 +35,77 @@ export function extractRequestDomain(req: Request): string | null {
   return normalizeDomain(explicit || fallback);
 }
 
+export type AccessClient = Pick<DbClient, "from">;
+
+async function rowExists(
+  client: AccessClient,
+  tableName: string,
+  filters: Record<string, string>,
+): Promise<boolean> {
+  let query = table(client, tableName).select("id");
+  for (const [column, value] of Object.entries(filters)) query = query.eq(column, value);
+  const { data } = await query.maybeSingle();
+  return Boolean(data);
+}
+
+/**
+ * Hostnames (optionally with a port) that are safe to place inside a
+ * PostgREST filter string: no commas, parentheses, braces, quotes, wildcards
+ * or whitespace, so a request domain can never add extra filter clauses.
+ */
+export function isSafeHostname(value: unknown): value is string {
+  return typeof value === "string"
+    && value.length > 0
+    && value.length <= 255
+    && /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/i.test(value);
+}
+
+/**
+ * Who may change a widget's settings and knowledge: its owner, a user the
+ * owner assigned to it, or a platform administrator. Support agents are not
+ * included (they answer chats but do not manage the widget).
+ */
+export async function verifyUserWidgetManageAccess(
+  client: AccessClient,
+  userId: string,
+  widgetId: string,
+): Promise<boolean> {
+  if (await rowExists(client, "widget_configurations", { id: widgetId, owner_user_id: userId })) return true;
+  if (await rowExists(client, "user_widget_assignments", { widget_id: widgetId, user_id: userId })) return true;
+  return rowExists(client, "user_roles", { user_id: userId, role: "admin" });
+}
+
 export async function verifyUserWidgetAccess(
-  client: any,
+  client: AccessClient,
   userId: string,
   widgetId: string
 ): Promise<boolean> {
-  const { data: ownerMatch } = await client
-    .from("widget_configurations")
-    .select("id")
-    .eq("id", widgetId)
-    .eq("owner_user_id", userId)
-    .maybeSingle();
-  if (ownerMatch) return true;
+  if (await rowExists(client, "widget_configurations", { id: widgetId, owner_user_id: userId })) return true;
+  if (await rowExists(client, "support_agents", { widget_id: widgetId, user_id: userId })) return true;
+  if (await rowExists(client, "user_widget_assignments", { widget_id: widgetId, user_id: userId })) return true;
+  return rowExists(client, "user_roles", { user_id: userId, role: "admin" });
+}
 
-  const { data: agentMatch } = await client
-    .from("support_agents")
-    .select("id")
-    .eq("widget_id", widgetId)
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (agentMatch) return true;
+/** True when the user holds the platform administrator role. */
+export function isPlatformAdmin(client: AccessClient, userId: string): Promise<boolean> {
+  return rowExists(client, "user_roles", { user_id: userId, role: "admin" });
+}
 
-  const { data: assignmentMatch } = await client
-    .from("user_widget_assignments")
-    .select("id")
-    .eq("widget_id", widgetId)
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (assignmentMatch) return true;
-
-  const { data: adminMatch } = await client
-    .from("user_roles")
-    .select("id")
-    .eq("user_id", userId)
-    .eq("role", "admin")
-    .maybeSingle();
-
-  return Boolean(adminMatch);
+/**
+ * Of the given widgets, returns the ones this user may NOT work on.
+ * Each widget is checked once. Used before reading data that spans several
+ * rows (for example a selection of conversations) so one foreign row is
+ * enough to refuse the whole request.
+ */
+export async function findInaccessibleWidgets(
+  client: AccessClient,
+  userId: string,
+  widgetIds: Iterable<string | null | undefined>,
+): Promise<string[]> {
+  const denied: string[] = [];
+  for (const widgetId of new Set(widgetIds)) {
+    if (!widgetId) continue;
+    if (!(await verifyUserWidgetAccess(client, userId, widgetId))) denied.push(widgetId);
+  }
+  return denied;
 }

@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { getErrorMessage } from "@/lib/errors";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -203,9 +204,9 @@ export const NotificationPreferencesCard = () => {
       if (data?.error) throw new Error(data.error);
 
       toast.success("Test SMS sent successfully!");
-    } catch (error: any) {
+    } catch (error) {
       console.error('[Test SMS] Error:', error);
-      toast.error(error.message || "Failed to send test SMS");
+      toast.error(getErrorMessage(error, "Failed to send test SMS"));
     } finally {
       setTestingSms(false);
     }
@@ -239,9 +240,9 @@ export const NotificationPreferencesCard = () => {
       if (data?.error) throw new Error(data.error);
 
       toast.success("Test WhatsApp sent successfully!");
-    } catch (error: any) {
+    } catch (error) {
       console.error('[Test WhatsApp] Error:', error);
-      toast.error(error.message || "Failed to send test WhatsApp");
+      toast.error(getErrorMessage(error, "Failed to send test WhatsApp"));
     } finally {
       setTestingWhatsApp(false);
     }

@@ -1,7 +1,7 @@
 // Turn tracking + idempotency for ai-chat. One visitor message (clientMessageId)
 // gets exactly one assistant reply; failures are recorded in chat_turns.
 // Requests without clientMessageId (older cached widget bundles) pass straight through.
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.74.0';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.74.0';
 import { corsHeaders } from '../_shared/cors.ts';
 
 const CMID_RE = /^[A-Za-z0-9_-]{8,100}$/;
@@ -14,12 +14,13 @@ type Handler = (req: Request) => Promise<Response>;
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
 
-export interface TurnOptions { client?: any; pollMs?: number; maxWaitMs?: number }
+/** `client` is only passed by tests, which supply an in-memory stand-in for the database. */
+export interface TurnOptions { client?: SupabaseClient; pollMs?: number; maxWaitMs?: number }
 
 export function withTurnTracking(inner: Handler, opts: TurnOptions = {}): Handler {
   return async (req: Request) => {
     if (req.method !== 'POST') return inner(req);
-    let body: any = null;
+    let body: { clientMessageId?: unknown; conversationId?: unknown } | null = null;
     try { body = await req.clone().json(); } catch { return inner(req); }
     const cmid = typeof body?.clientMessageId === 'string' && CMID_RE.test(body.clientMessageId) ? body.clientMessageId : null;
     const conversationId = typeof body?.conversationId === 'string' ? body.conversationId : null;
@@ -80,11 +81,11 @@ export function withTurnTracking(inner: Handler, opts: TurnOptions = {}): Handle
     } else {
       const { data: conv } = await sb.from('chat_conversations').select('widget_id').eq('id', conversationId).maybeSingle();
       const { data: ins, error } = await sb.from('chat_turns')
-        .insert({ conversation_id: conversationId, client_message_id: cmid, widget_id: (conv as any)?.widget_id || null, status: 'processing' })
+        .insert({ conversation_id: conversationId, client_message_id: cmid, widget_id: (conv as { widget_id?: string | null } | null)?.widget_id || null, status: 'processing' })
         .select('id').maybeSingle();
       if (error || !ins) {
         // Lost a race with a concurrent request → recurse once to wait on it.
-        if ((error as any)?.code === '23505') return withTurnTracking(inner, opts)(req);
+        if (error?.code === '23505') return withTurnTracking(inner, opts)(req);
         console.error('[ai-chat][turns] could not create turn:', error);
         return inner(req);
       }
@@ -127,7 +128,7 @@ export function withTurnTracking(inner: Handler, opts: TurnOptions = {}): Handle
 
     const ct = res.headers.get('Content-Type') || '';
     if (!ct.includes('text/event-stream') || !res.body) {
-      let data: any = null;
+      let data: { error?: unknown; silent?: unknown; response?: unknown } | null = null;
       try { data = await res.clone().json(); } catch { /* ignore */ }
       if (data?.error) await markFailed('error_body', String(data.error));
       else if (data?.silent === true || (typeof data?.response === 'string' && data.response.trim())) await markCompleted();

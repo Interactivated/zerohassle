@@ -3,7 +3,9 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.74.0";
 import { validateVisitorSession } from "../_shared/visitor-session.ts";
 import { Resend } from "https://esm.sh/resend@4.0.0";
 import { loadEmailBrand } from "../_shared/emailBrand.ts";
-import { widgetCorsHeaders, handleCorsPreflightRequest, corsResponse, corsErrorResponse } from "../_shared/cors.ts";
+import { widgetCorsHeaders, handleCorsPreflightRequest, corsResponse, corsErrorResponse, enforceRateLimits, getClientIP } from "../_shared/cors.ts";
+import { isInternalServiceRequest } from "../_shared/internal-auth.ts";
+import { escapeLikePattern, normalizeTicketEmail, reachedStoredTicketLimit, ticketRateLimitRules } from "./limits.ts";
 
 interface CreateTicketRequest {
   widgetId?: string;
@@ -31,9 +33,16 @@ serve(async (req) => {
       subject,
       description,
       priority = 'medium',
-      visitorEmail,
+      visitorEmail: rawVisitorEmail,
       createdByAgentId
     }: CreateTicketRequest = await req.json();
+
+    // The address receives the ticket-created email, so it must be a real address.
+    const emailKey = rawVisitorEmail ? normalizeTicketEmail(rawVisitorEmail) : null;
+    if (rawVisitorEmail && !emailKey) {
+      return corsErrorResponse('Invalid email address', 400, widgetCorsHeaders);
+    }
+    const visitorEmail = emailKey ? String(rawVisitorEmail).trim() : undefined;
 
     console.log('[create-support-ticket] Received:', { widgetId, conversationId, subject, priority });
 
@@ -125,6 +134,36 @@ serve(async (req) => {
       return corsErrorResponse('Could not determine widget for ticket. Please try again.', 400, widgetCorsHeaders);
     }
 
+    // Rate limits, keyed on verified identity (session / user), the recipient
+    // mailbox and the widget, so rotating network headers does not reset them.
+    const limited = enforceRateLimits(ticketRateLimitRules({
+      ip: getClientIP(req),
+      internal: await isInternalServiceRequest(req),
+      sessionId: validatedSessionId,
+      userId,
+      email: emailKey,
+      widgetId: finalWidgetId,
+    }), widgetCorsHeaders);
+    if (limited) return limited;
+
+    // The same ceilings checked against saved tickets, which holds across
+    // function instances. A failed count never blocks a legitimate ticket.
+    const reached = await reachedStoredTicketLimit(
+      { sessionId: validatedSessionId, userId, email: emailKey, widgetId: finalWidgetId },
+      async (q) => {
+        const base = supabase.from('support_tickets').select('id', { count: 'exact', head: true }).gte('created_at', q.sinceIso);
+        const { count, error } = await (q.caseInsensitive
+          ? base.ilike(q.column, escapeLikePattern(q.value))
+          : base.eq(q.column, q.value));
+        if (error) console.error('[create-support-ticket] Limit count failed:', error.message);
+        return error ? 0 : (count ?? 0);
+      },
+    );
+    if (reached) {
+      console.warn(`[create-support-ticket] Stored limit reached: ${reached}`);
+      return corsErrorResponse('Too many tickets created. Please try again later.', 429, widgetCorsHeaders);
+    }
+
     // Generate ticket number
     const { data: ticketNumber, error: numberError } = await supabase
       .rpc('generate_ticket_number', { p_widget_id: finalWidgetId });
@@ -197,7 +236,7 @@ serve(async (req) => {
         const esc = (v: string) => String(v || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string));
         const resend = new Resend(resendKey);
         await resend.emails.send({
-          from: brand.from('ZeroHassle Support <noreply@example.com>'),
+          from: brand.from('ZeroHassle Support <noreply@zerohassle.ai>'),
           to: [brand.leadRecipient],
           ...(visitorEmail ? { replyTo: visitorEmail } : {}),
           subject: `New support message ${ticketNumber}: ${subject}`.slice(0, 200),

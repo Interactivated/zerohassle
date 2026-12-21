@@ -1,4 +1,5 @@
 import { useState, useCallback } from "react";
+import { getErrorMessage } from "@/lib/errors";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 
@@ -106,7 +107,7 @@ export function usePasskey(): UsePasskeyReturn {
           ...options.user,
           id: Uint8Array.from(atob(options.user.id), c => c.charCodeAt(0)),
         },
-        excludeCredentials: options.excludeCredentials?.map((cred: any) => ({
+        excludeCredentials: options.excludeCredentials?.map((cred: { id: string; type: PublicKeyCredentialType }) => ({
           ...cred,
           id: Uint8Array.from(atob(cred.id), c => c.charCodeAt(0)),
         })) || [],
@@ -159,11 +160,11 @@ export function usePasskey(): UsePasskeyReturn {
       });
 
       return true;
-    } catch (error: any) {
+    } catch (error) {
       console.error("Passkey registration error:", error);
       
       // Handle user cancellation
-      if (error.name === "NotAllowedError") {
+      if (error instanceof Error && error.name === "NotAllowedError") {
         toast({
           title: "Cancelled",
           description: "Passkey registration was cancelled.",
@@ -171,7 +172,7 @@ export function usePasskey(): UsePasskeyReturn {
       } else {
         toast({
           title: "Registration Failed",
-          description: error.message || "Failed to register passkey.",
+          description: getErrorMessage(error, "Failed to register passkey."),
           variant: "destructive",
         });
       }
@@ -226,7 +227,7 @@ export function usePasskey(): UsePasskeyReturn {
       const publicKeyOptions: PublicKeyCredentialRequestOptions = {
         ...options,
         challenge: base64urlToUint8Array(options.challenge),
-        allowCredentials: options.allowCredentials?.map((cred: any) => ({
+        allowCredentials: options.allowCredentials?.map((cred: { id: string; type: PublicKeyCredentialType }) => ({
           ...cred,
           id: base64urlToUint8Array(cred.id),
         })) || [],
@@ -297,16 +298,16 @@ export function usePasskey(): UsePasskeyReturn {
       }
 
       throw new Error("Invalid authentication response");
-    } catch (error: any) {
+    } catch (error) {
       console.error("Passkey authentication error:", error);
       
       // Handle user cancellation
-      if (error.name === "NotAllowedError") {
+      if (error instanceof Error && error.name === "NotAllowedError") {
         toast({
           title: "Cancelled",
           description: "Passkey authentication was cancelled.",
         });
-      } else if (error.message?.includes("No credential")) {
+      } else if (getErrorMessage(error)?.includes("No credential")) {
         toast({
           title: "No Passkey Found",
           description: "No passkey found for this device. Please sign in with email and password.",
@@ -315,7 +316,7 @@ export function usePasskey(): UsePasskeyReturn {
       } else {
         toast({
           title: "Authentication Failed",
-          description: error.message || "Failed to authenticate with passkey.",
+          description: getErrorMessage(error, "Failed to authenticate with passkey."),
           variant: "destructive",
         });
       }

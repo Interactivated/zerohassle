@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from "react";
 import { Session, User } from "@supabase/supabase-js";
+import { getErrorMessage } from "@/lib/errors";
 import { supabase } from "@/integrations/supabase/client";
 
 // Refresh token 5 minutes before expiry
@@ -31,9 +32,9 @@ let authRecoveryAttempts = 0;
 let lastRecoveryTime = 0;
 const RECOVERY_COOLDOWN_MS = 30000; // 30 second cooldown between recovery attempts
 
-function isAuthError(error: any): boolean {
+function isAuthError(error: unknown): boolean {
   if (!error) return false;
-  const message = (error.message || error.toString()).toLowerCase();
+  const message = getErrorMessage(error, String(error)).toLowerCase();
   return AUTH_ERROR_PATTERNS.some(pattern => message.includes(pattern));
 }
 
@@ -188,7 +189,7 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
         sessionCache = { session: data.session, timestamp: Date.now() };
         return data.session;
       }
-    } catch (err: any) {
+    } catch (err) {
       console.warn("[AuthSession] Silent refresh error:", err);
       
       // Auto-recover from unexpected errors
@@ -383,7 +384,7 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
           setIsInitialized(true);
           setIsLoading(false);
         }
-      } catch (err: any) {
+      } catch (err) {
         console.error("[AuthSession] Error getting session:", err);
         
         // Auto-recover from auth errors

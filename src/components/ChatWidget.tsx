@@ -1,16 +1,18 @@
 // ChatWidget - Main chat interface component
 import { decideStreamRecovery } from "@/lib/streamRecovery";
+import { getErrorMessage } from "@/lib/errors";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { MessageCircle, X, Send, SendHorizontal, Mail, Eye, Maximize2, Minimize2, Paperclip, ArrowRight, XCircle, Check, Move, Ticket, User, ArrowLeft, Plus, Inbox, Mic, MicOff, ChevronDown, MoreHorizontal, SquarePen, Clock, Download } from "lucide-react";
-import Draggable from "react-draggable";
+import Draggable, { type DraggableData, type DraggableEvent } from "react-draggable";
 import { formatDistanceToNow } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/use-toast";
-import { initSupabase, getSupabaseClient, invokeWithSession, invokeStreamingWithSession } from "@/utils/widgetSupabaseClient";
-import { getVisitorSessionId, initializeSession } from "@/utils/visitorSession";
+import { initSupabase, getSupabaseClient, getSupabaseUrl, invokeWithSession, invokeStreamingWithSession } from "@/utils/widgetSupabaseClient";
+import { uploadAttachment, MAX_ATTACHMENT_BYTES, type UploadedAttachment } from "@/utils/attachmentUpload";
+import { getVisitorSessionId, getSignedToken, initializeSession } from "@/utils/visitorSession";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { playNotificationSound } from "@/utils/notificationSound";
@@ -42,7 +44,7 @@ interface Message {
   agent_avatar_url?: string | null;
   created_at?: string;
   read_by_agent?: boolean;
-  read_at?: string;
+  read_at?: string | null;
   attachment_url?: string;
   attachment_name?: string;
   attachment_type?: string;
@@ -50,6 +52,51 @@ interface Message {
   /** Inline "reply failed" bubble with a retry action (never persisted). */
   failedTurn?: { text: string; clientMessageId: string };
 }
+
+/** A persisted message as returned by widget-get-messages and the widget WebSocket. */
+interface ServerMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  is_human_agent?: boolean | null;
+  agent_user_id?: string | null;
+  agent_name?: string | null;
+  agent_avatar_url?: string | null;
+  created_at: string;
+  read_by_agent?: boolean | null;
+  read_at?: string | null;
+}
+
+/** Events pushed by the widget WebSocket. */
+interface WidgetSocketEvent {
+  type: string;
+  messages?: ServerMessage[];
+  message?: ServerMessage;
+  session?: { status?: string };
+  messageId?: string;
+  read_at?: string | null;
+}
+
+/** Minimal Web Speech API surface used for voice input (not in the DOM typings). */
+interface SpeechRecognitionResultEventLike {
+  resultIndex: number;
+  results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+}
+interface SpeechRecognitionLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: SpeechRecognitionResultEventLike) => void) | null;
+  onend: (() => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
+  start(): void;
+  stop(): void;
+}
+type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
+type SpeechWindow = Window & {
+  SpeechRecognition?: SpeechRecognitionConstructor;
+  webkitSpeechRecognition?: SpeechRecognitionConstructor;
+};
 
 const FAILED_TURN_STRINGS: Record<string, { msg: string; retry: string }> = {
   nl: { msg: "Er ging iets mis bij het beantwoorden van je bericht.", retry: "Opnieuw proberen" },
@@ -254,7 +301,7 @@ export const ChatWidget = ({
 
   // Voice-to-text state
   const [isListening, setIsListening] = useState(false);
-  const recognitionRef = useRef<any>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const speechSupported = typeof window !== 'undefined' && ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window);
 
   // Track failed image URLs to stop retrying after 2 failures (prevents layout instability)
@@ -268,7 +315,8 @@ export const ChatWidget = ({
       return;
     }
 
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    const speechWindow = window as SpeechWindow;
+    const SpeechRecognition = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
     if (!SpeechRecognition) return;
 
     const recognition = new SpeechRecognition();
@@ -278,7 +326,7 @@ export const ChatWidget = ({
 
     let finalTranscript = '';
 
-    recognition.onresult = (event: any) => {
+    recognition.onresult = (event) => {
       let interim = '';
       for (let i = event.resultIndex; i < event.results.length; i++) {
         const transcript = event.results[i][0].transcript;
@@ -302,7 +350,7 @@ export const ChatWidget = ({
       }
     };
 
-    recognition.onerror = (event: any) => {
+    recognition.onerror = (event) => {
       console.error('[ChatWidget] Speech recognition error:', event.error);
       setIsListening(false);
     };
@@ -645,7 +693,7 @@ export const ChatWidget = ({
         return;
       }
 
-      const data = response?.messages || [];
+      const data: ServerMessage[] = response?.messages || [];
       const meta = response?.meta || {};
 
       // Load human requested state from server
@@ -691,7 +739,7 @@ export const ChatWidget = ({
 
         // Merge with existing messages, dedupe by ID and replace UI-only duplicates
         setMessages((prev) => {
-          const idMap = new Map<string, any>();
+          const idMap = new Map<string, Message>();
 
           // Add historical messages first (have IDs)
           for (const msg of historicalMessages) {
@@ -704,8 +752,8 @@ export const ChatWidget = ({
           );
 
           // Add UI-only messages that don't have IDs yet, but skip if same role+content exists in history
-          for (const msg of prev as any[]) {
-            const msgWithId = msg as any;
+          for (const msg of prev) {
+            const msgWithId = msg;
             if (!msgWithId.id) {
               const key = `${msg.role}:${msg.content}`;
               if (existingContent.has(key)) {
@@ -775,20 +823,23 @@ export const ChatWidget = ({
     ws.onopen = () => {
       console.log("[ChatWidget] WebSocket connected");
       // Subscribe to conversation updates
+      // The signed visitor session travels in the message: browsers cannot set
+      // headers on WebSocket connections.
       ws.send(JSON.stringify({
         type: "subscribe",
-        conversationId
+        conversationId,
+        sessionToken: getSignedToken() ?? undefined,
       }));
     };
 
     ws.onmessage = (event) => {
       try {
-        const data = JSON.parse(event.data);
+        const data: WidgetSocketEvent = JSON.parse(event.data);
         console.log("[ChatWidget] WebSocket message:", data);
 
         if (data.type === "initial_messages" && data.messages) {
           // Handle initial message load
-          const historicalMessages = data.messages.map((msg: any) => ({
+          const historicalMessages = data.messages.map((msg) => ({
             id: msg.id,
             role: msg.role as "user" | "assistant",
             content: msg.content,
@@ -801,7 +852,7 @@ export const ChatWidget = ({
 
           setMessages((prev) => {
             // Build map of all historical messages by ID
-            const idMap = new Map<string, any>();
+            const idMap = new Map<string, Message>();
             
             // Add historical messages from WebSocket
             for (const msg of historicalMessages) {
@@ -809,7 +860,7 @@ export const ChatWidget = ({
             }
             
             // Add any UI-only messages that don't have persisted equivalents yet
-            for (const msg of prev as any[]) {
+            for (const msg of prev) {
               if (!msg.id) {
                 // This is a UI-only message, keep it unless we have a persisted version
                 const hasPersisted = historicalMessages.some(
@@ -847,7 +898,7 @@ export const ChatWidget = ({
           }
           
           setMessages((prev) => {
-            const existingIds = new Set(prev.map((m: any) => m.id).filter(Boolean));
+            const existingIds = new Set(prev.map((m) => m.id).filter(Boolean));
             if (msg.id && existingIds.has(msg.id)) {
               return prev;
             }
@@ -855,8 +906,8 @@ export const ChatWidget = ({
             // Replace any matching UI-only temp message with persisted one.
             // For assistant messages, also replace any currently-streaming placeholder
             // (no id) to avoid duplicates when WebSocket delivers the persisted AI response.
-            const filtered = (prev as any[]).filter(
-              (m: any) => {
+            const filtered = prev.filter(
+              (m) => {
                 if (m.id) return true; // Keep all persisted messages
                 // Remove temp messages matching role+content exactly
                 if (m.role === msg.role && m.content === msg.content) return false;
@@ -912,7 +963,7 @@ export const ChatWidget = ({
           // Handle read receipt updates
           console.log("[ChatWidget] Message marked as read:", data.messageId);
           setMessages((prev) =>
-            prev.map((m: any) =>
+            prev.map((m) =>
               m.id === data.messageId
                 ? { ...m, read_by_agent: true, read_at: data.read_at }
                 : m
@@ -962,10 +1013,10 @@ export const ChatWidget = ({
         },
         (payload) => {
           console.log("[ChatWidget] Read receipt update:", payload);
-          const updatedMsg = payload.new as any;
+          const updatedMsg = payload.new as { id?: string; read_by_agent?: boolean; read_at?: string | null };
           if (updatedMsg.read_by_agent) {
             setMessages((prev) =>
-              prev.map((m: any) =>
+              prev.map((m) =>
                 m.id === updatedMsg.id
                   ? { ...m, read_by_agent: true, read_at: updatedMsg.read_at }
                   : m
@@ -1052,7 +1103,7 @@ export const ChatWidget = ({
         },
         (payload) => {
           console.log("[ChatWidget] Support session update:", payload);
-          const session = payload.new as any;
+          const session = payload.new as { status?: string; admin_user_id?: string | null };
           
           // Check if session is resolved
           if (session.status === 'resolved') {
@@ -1136,12 +1187,12 @@ export const ChatWidget = ({
     }
   }, [effectiveLauncherPosition]);
 
-  const handleDragStart = (_e: any, data: any) => {
+  const handleDragStart = (_e: DraggableEvent, data: DraggableData) => {
     dragStartRef.current = { x: data.x, y: data.y };
     // Don't set isDragging yet; wait until movement exceeds a small threshold
   };
 
-  const handleDrag = (_e: any, data: any) => {
+  const handleDrag = (_e: DraggableEvent, data: DraggableData) => {
     if (!dragStartRef.current) return;
     const dx = data.x - dragStartRef.current.x;
     const dy = data.y - dragStartRef.current.y;
@@ -1151,7 +1202,7 @@ export const ChatWidget = ({
     }
   };
 
-  const handleDragStop = (_e: any, data: any) => {
+  const handleDragStop = (_e: DraggableEvent, data: DraggableData) => {
     if (!dragStartRef.current) return;
 
     const dx = data.x - dragStartRef.current.x;
@@ -1521,8 +1572,8 @@ export const ChatWidget = ({
       return;
     }
 
-    if (file.size > 20 * 1024 * 1024) {
-      toast({ title: "File size must be less than 20MB", variant: "destructive" });
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      toast({ title: "File size must be less than 10MB", variant: "destructive" });
       setUploadProgress(prev => {
         const newMap = new Map(prev);
         newMap.delete(fileId);
@@ -1532,12 +1583,6 @@ export const ChatWidget = ({
     }
 
     try {
-      const supabase = getSupabaseClient();
-      if (!supabase) throw new Error("Supabase client not initialized");
-
-      const fileExt = file.name.split('.').pop();
-      const fileName = `${conversationId}/${Date.now()}.${fileExt}`;
-      
       // Simulate progress updates (Supabase doesn't provide upload progress out of the box)
       const progressInterval = setInterval(() => {
         setUploadProgress(prev => {
@@ -1550,13 +1595,15 @@ export const ChatWidget = ({
         });
       }, 200);
 
-      const { data: uploadData, error: uploadError } = await supabase.storage
-        .from('chat-attachments')
-        .upload(fileName, file);
-
-      clearInterval(progressInterval);
-
-      if (uploadError) throw uploadError;
+      // The backend checks the visitor's signed session and the file, then stores it.
+      let uploaded: UploadedAttachment;
+      try {
+        uploaded = await uploadAttachment(file, { conversationId }, invokeWithSession, getSupabaseUrl());
+      } finally {
+        clearInterval(progressInterval);
+      }
+      const fileName = uploaded.path;
+      const attachmentUrl = uploaded.signedUrl;
 
       // Set to 100%
       setUploadProgress(prev => {
@@ -1567,16 +1614,6 @@ export const ChatWidget = ({
         }
         return newMap;
       });
-
-      // Generate signed URL instead of public URL for security
-      const { data: signedUrlData, error: signedUrlError } = await supabase.storage
-        .from('chat-attachments')
-        .createSignedUrl(fileName, 86400); // 24 hour expiry for display
-
-      const attachmentUrl = signedUrlData?.signedUrl;
-      if (!attachmentUrl || signedUrlError) {
-        throw new Error('Failed to generate attachment URL');
-      }
 
       // Add message with attachment to UI
       const attachmentMessage: Message = {
@@ -1787,11 +1824,11 @@ export const ChatWidget = ({
             throw error;
           },
         });
-      } catch (streamError: any) {
+      } catch (streamError) {
         if (decideStreamRecovery(receivedDelta) === "fetch_persisted_reply") {
           // The server already generated (and persists) this reply — never ask the
           // model again. Reload the persisted messages instead.
-          console.warn('[ChatWidget] Stream broke after deltas; loading persisted reply:', streamError?.message);
+          console.warn('[ChatWidget] Stream broke after deltas; loading persisted reply:', getErrorMessage(streamError, ''));
           if (knowledgeSearchTimer) clearTimeout(knowledgeSearchTimer);
           setTimeout(() => { fetchConversationHistory(convId as string, true); }, 1500);
           await savePromise;
@@ -1799,7 +1836,7 @@ export const ChatWidget = ({
         }
         // No delta received: fall back to non-streaming invoke with the SAME
         // clientMessageId (the server replays a reply that already exists).
-        console.warn('[ChatWidget] Streaming failed, falling back to invoke:', streamError.message);
+        console.warn('[ChatWidget] Streaming failed, falling back to invoke:', getErrorMessage(streamError, ''));
         
         // Remove empty streaming placeholder
         setMessages((prev) => prev.filter((m) => !(m.role === "assistant" && !m.id && m.content === "")));
@@ -1854,7 +1891,7 @@ export const ChatWidget = ({
 
       // Await the background save to catch any errors (e.g. session mismatch)
       await savePromise;
-    } catch (error: any) {
+    } catch (error) {
       console.error("Chat error:", error);
       // Inline bubble with a retry action instead of only a toast.
       setMessages((prev) => [
@@ -1924,7 +1961,9 @@ export const ChatWidget = ({
       }
       
       console.log("[ChatWidget] Invoking send-chat-summary function...");
-      const { data, error } = await supabase.functions.invoke("send-chat-summary", {
+      // Sent with the signed visitor session: the server only emails a
+      // transcript to the visitor who owns the conversation.
+      const { data, error } = await invokeWithSession("send-chat-summary", {
         body: {
           conversationId,
           userEmail: userEmail.trim(),
@@ -1944,11 +1983,11 @@ export const ChatWidget = ({
       });
       setEmailDialogOpen(false);
       setUserEmail("");
-    } catch (error: any) {
+    } catch (error) {
       console.error("[ChatWidget] Error sending email:", error);
       toast({
         title: "Failed to Send",
-        description: error?.message || "Could not send the email. Please try again.",
+        description: getErrorMessage(error, "Could not send the email. Please try again."),
         variant: "destructive",
       });
     } finally {
@@ -2083,11 +2122,11 @@ export const ChatWidget = ({
           ? "Our team and store owner will follow up soon"
           : "Our team will follow up with you soon",
       });
-    } catch (error: any) {
+    } catch (error) {
       console.error("[ChatWidget] Error requesting human support:", error);
       toast({
         title: "Request Failed",
-        description: error?.message || "Could not send your request. Please try again.",
+        description: getErrorMessage(error, "Could not send your request. Please try again."),
         variant: "destructive",
       });
     }
@@ -2951,7 +2990,7 @@ export const ChatWidget = ({
                               <span>{normalizeMessageContent(msg.content)}</span>
                             )}
                           </div>
-                          {msg.role === "user" && Boolean((msg as any).read_by_agent) ? (
+                          {msg.role === "user" && Boolean(msg.read_by_agent) ? (
                             <div className="text-xs text-right mt-1 flex items-center justify-end gap-1" style={{ color: primaryColor, opacity: 0.7 }}>
                               <span className="text-[10px]">Read</span>
                               <Eye className="h-3 w-3" />
@@ -3175,7 +3214,7 @@ export const ChatWidget = ({
                 {!whiteLabel && (effectivePlanFeatures.plan_type === "free" || isDarkMinimal) && (
                   <div className="mt-2 flex justify-center" data-zh={zh('powered')} style={{ paddingTop: 4, paddingBottom: 4 }}>
                     <a 
-                      href="https://your-domain.example" 
+                      href="https://zerohassle.ai" 
                       target="_blank" 
                       rel="noopener noreferrer"
                       className="flex items-center gap-2 text-xs text-gray-400 hover:text-gray-600 transition-colors"

@@ -1,6 +1,6 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.74.0';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.74.0';
 import { 
   widgetCorsHeaders, 
   handleCorsPreflightRequest,
@@ -22,9 +22,13 @@ import {
   fillEmailArg as fillEmailArgPure, buildKnownEmailBlock, buildWhiteLabelBlock,
 } from "../_shared/tenantBranding.ts";
 import { withTurnTracking } from "./turns.ts";
+import { withConversationAccess } from "./access.ts";
+import type {
+  ChatHistoryMessage, CsvKnowledgeRow, Dynamic, GeminiPart, KnowledgeDoc, RestoredTickets, ToolCall, ToolDefinition,
+} from "./types.ts";
 
 const corsHeaders = widgetCorsHeaders;
-const LEGACY_DEFAULT_CALENDAR = 'https://meetings.example.com/your-team/zerohassle';
+const LEGACY_DEFAULT_CALENDAR = 'https://meetings.hubspot.com/roy117/zerohassle';
 
 // Build a normalized URL Set for O(1) lookups including trailing-slash variants.
 // Called once per request — avoids O(n) iteration inside every regex match.
@@ -121,7 +125,7 @@ function sanitizeResponseUrlsBase(response: string, validUrls: Set<string>): { s
 
 // Fire-and-forget: log a hallucination event to the database for monitoring
 function logHallucinationEvent(
-  supabase: any,
+  supabase: SupabaseClient,
   widgetId: string | null,
   conversationId: string | null,
   eventType: 'url_stripped' | 'zero_rag' | 'low_confidence' | 'brand_leak',
@@ -130,7 +134,7 @@ function logHallucinationEvent(
     ragResultsCount?: number;
     maxSimilarityScore?: number | null;
     querySnippet?: string;
-    model?: string;
+    model?: string | null;
   }
 ) {
   if (!widgetId) return; // Only log for known widgets
@@ -154,7 +158,7 @@ function logHallucinationEvent(
 
 // Fire-and-forget: generates a conversation title without blocking the response
 function generateTitleInBackground(
-  supabase: any, conversationId: string, history: any[], message: string,
+  supabase: SupabaseClient, conversationId: string, history: ChatHistoryMessage[], message: string,
   apiUrl: string, apiKey: string, model: string
 ) {
   (async () => {
@@ -163,7 +167,7 @@ function generateTitleInBackground(
         .from('chat_conversations').select('title').eq('id', conversationId).single();
       if (convData?.title) return;
       
-      const firstUserMessage = history.find((m: any) => m.role === 'user')?.content || message;
+      const firstUserMessage = history.find((m) => m.role === 'user')?.content || message;
       const resp = await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
@@ -192,7 +196,9 @@ const handleChat = async (req: Request) => {
     return handleCorsPreflightRequest();
   }
 
-  // Apply rate limiting to prevent abuse - use IP + domain for per-user limiting
+  // Apply rate limiting to prevent abuse. The address comes from trusted proxy
+  // headers (not a caller-supplied x-forwarded-for); per-session and
+  // per-conversation buckets are enforced in access.ts.
   const clientIP = getClientIP(req);
   const rateLimitKey = `ai-chat:${clientIP}`;
   const rateLimitResponse = enforceRateLimit(req, RATE_LIMIT_PRESETS.AI_CHAT, corsHeaders, rateLimitKey);
@@ -208,7 +214,7 @@ const handleChat = async (req: Request) => {
 
   // Per-request tenant context (set once the widget config is resolved).
   // White-label tenants get a brand-leak safety net on every reply before it is persisted.
-  const tenantCtx: { cfg: any; supabase: any; conversationId: string | null; message: string } = { cfg: null, supabase: null, conversationId: null, message: '' };
+  const tenantCtx: { cfg: Dynamic; supabase: SupabaseClient | null; conversationId: string | null; message: string } = { cfg: null, supabase: null, conversationId: null, message: '' };
   const sanitizeResponseUrls = (response: string, validUrls: Set<string>): { sanitized: string; strippedCount: number } => {
     const base = sanitizeResponseUrlsBase(response || '', validUrls);
     if (!tenantCtx.cfg || !shouldSanitizeBrand(tenantCtx.cfg, tenantCtx.message)) return base;
@@ -228,7 +234,7 @@ const handleChat = async (req: Request) => {
     let knowledgeSection = "";
     let hasKnowledgeToSearch = false;
     let urlRegistrySection = "";
-    let verifiedUrls = new Set<string>(); // Shared across response paths for post-processing
+    const verifiedUrls = new Set<string>(); // Shared across response paths for post-processing
     // Hallucination monitoring counters (populated after RAG + sanitization)
     let ragCsvCount = 0;
     let ragDocCount = 0;
@@ -239,9 +245,10 @@ const handleChat = async (req: Request) => {
     console.log('[ai-chat] Processing chat request');
     perfMark('request parsed');
 
-    // Chat can run on Gemini, the Lovable gateway, or a per-widget custom key.
-    // The key check happens after the widget row is loaded.
     const LOVABLE_API_KEY = Deno.env.get('LOVABLE_API_KEY');
+    if (!LOVABLE_API_KEY) {
+      throw new Error('LOVABLE_API_KEY is not configured');
+    }
 
     // Initialize Supabase client with service role key to bypass RLS
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
@@ -289,7 +296,7 @@ const handleChat = async (req: Request) => {
           .select('consent_granted_at, consent_notice_at')
           .eq('id', conversationId)
           .maybeSingle();
-        if (convo && (convo as any).consent_granted_at) {
+        if (convo?.consent_granted_at) {
           _consentCache = true;
           return true;
         }
@@ -305,26 +312,26 @@ const handleChat = async (req: Request) => {
         if (error || !msgs) { _consentCache = false; return false; }
         // A consent notice is either recorded on the conversation (code-level gate
         // sets consent_notice_at) or an assistant message that links the tenant's
-        // privacy notice (non-white-label tenants: the legacy your-domain.example/privacy link).
-        let lastNoticeAt: string | null = (convo as any)?.consent_notice_at || null;
+        // privacy notice (non-white-label tenants: the legacy zerohassle.ai/privacy link).
+        let lastNoticeAt: string | null = convo?.consent_notice_at || null;
         const noticeUrl = (privacyUrlOf(tenantCtx.cfg) || '').toLowerCase();
         for (const m of msgs) {
-          const role = (m as any).role;
-          const content = String((m as any).content || '').toLowerCase();
+          const role = m.role;
+          const content = String(m.content || '').toLowerCase();
           const isNotice = role === 'assistant' && (
             (noticeUrl && content.includes(noticeUrl)) ||
-            (!isWhiteLabel(tenantCtx.cfg) && content.includes('your-domain.example/privacy'))
+            (!isWhiteLabel(tenantCtx.cfg) && content.includes('zerohassle.ai/privacy'))
           );
-          if (isNotice && (!lastNoticeAt || (m as any).created_at > lastNoticeAt)) {
-            lastNoticeAt = (m as any).created_at;
+          if (isNotice && (!lastNoticeAt || m.created_at > lastNoticeAt)) {
+            lastNoticeAt = m.created_at;
           }
         }
         if (!lastNoticeAt) { _consentCache = false; return false; }
         const affirmRegex = AFFIRM_REGEX;
         for (const m of msgs) {
-          if ((m as any).role !== 'user') continue;
-          if ((m as any).created_at <= lastNoticeAt) continue;
-          const content = String((m as any).content || '');
+          if (m.role !== 'user') continue;
+          if (m.created_at <= lastNoticeAt) continue;
+          const content = String(m.content || '');
           if (affirmRegex.test(content)) {
             _consentCache = true;
             // Persist sticky flag (fire-and-forget).
@@ -353,7 +360,7 @@ const handleChat = async (req: Request) => {
       const notice = buildConsentNotice(tenantCtx.cfg, tenantCtx.cfg?.default_language || 'en');
       if (conversationId) {
         supabase.from('chat_conversations').update({ consent_notice_at: new Date().toISOString() })
-          .eq('id', conversationId).then(({ error: e }: any) => { if (e) console.error('[ai-chat] consent notice persist err:', e); });
+          .eq('id', conversationId).then(({ error: e }) => { if (e) console.error('[ai-chat] consent notice persist err:', e); });
       }
       return notice;
     };
@@ -624,7 +631,7 @@ const handleChat = async (req: Request) => {
     // Fire all independent DB lookups simultaneously for maximum speed
     
     // Token budget constants - prevents context overflow
-    // MAX_CSV_CHARS raised to 40k to allow full artist catalogues (57 Example Brand × ~600 chars = 34k)
+    // MAX_CSV_CHARS raised to 40k to allow full artist catalogues (57 AC/DC × ~600 chars = 34k)
     const MAX_CSV_CHARS = 40000;
     const MAX_DOC_CHARS = 12000;
     const MAX_TOTAL_KNOWLEDGE = 52000;
@@ -637,7 +644,7 @@ const handleChat = async (req: Request) => {
     let isSimpleQuery = !!(isGreeting && isShortMessage);
     
     // Build parallel fetch promises
-    const parallelFetches: Record<string, Promise<any>> = {};
+    const parallelFetches: Record<string, PromiseLike<Dynamic>> = {};
     
     // 1. Widget config resolution
     if (conversationId) {
@@ -692,12 +699,12 @@ const handleChat = async (req: Request) => {
     // Execute ALL parallel fetches at once
     const fetchKeys = Object.keys(parallelFetches);
     const fetchResults = await Promise.all(Object.values(parallelFetches));
-    const fetched: Record<string, any> = {};
+    const fetched: Record<string, Dynamic> = {};
     fetchKeys.forEach((key, i) => { fetched[key] = fetchResults[i]; });
     perfMark('initial parallel fetches done');
     
     // --- Resolve widget config from parallel results ---
-    let widgetConfig: any = null;
+    let widgetConfig: Dynamic = null;
     
     // Priority 1: conversation's widget_id
     if (fetched.convWidgetId?.data?.widget_id) {
@@ -752,9 +759,9 @@ const handleChat = async (req: Request) => {
     if (allMessages.length > 0) {
       // Extract recent user messages (allMessages is ascending, take last 3 user msgs)
       const recentUserMessages = allMessages
-        .filter((m: any) => m.role === 'user')
+        .filter((m: ChatHistoryMessage) => m.role === 'user')
         .slice(-3)
-        .map((m: any) => m.content);
+        .map((m: ChatHistoryMessage) => m.content);
       
       if (recentUserMessages.length > 0) {
         const contextTerms = recentUserMessages.join(' ');
@@ -766,7 +773,7 @@ const handleChat = async (req: Request) => {
     // Refine isSimpleQuery now that allMessages is available
     // Short follow-ups like "yes please" in product conversations MUST trigger RAG
     if (isSimpleQuery && allMessages.length > 0) {
-      const hasProductContext = allMessages.some((m: any) => 
+      const hasProductContext = allMessages.some((m: ChatHistoryMessage) => 
         m.role === 'assistant' && (
           m.content?.includes('https://') || 
           (m.content?.includes('[') && m.content?.includes(']('))
@@ -783,12 +790,12 @@ const handleChat = async (req: Request) => {
       
       // Extract search terms early — used by both vector and keyword paths
       // NOTE: stopWords deliberately excludes short music-relevant tokens.
-      // "ac" and "dc" are only 2 chars but critical for "Example Brand" — handled via phrase search below.
+      // "ac" and "dc" are only 2 chars but critical for "AC/DC" — handled via phrase search below.
       const stopWords = new Set(['the', 'any', 'have', 'you', 'can', 'what', 'are', 'there', 'some', 'show', 'find', 'looking', 'for', 'want', 'need', 'does', 'your', 'with', 'this', 'that', 'from', 'more', 'also', 'other', 'else', 'another', 'like', 'about', 'product', 'products', 'stock', 'available', 'sell', 'got', 'list', 'all', 'merch', 'merchandise', 'clothing', 'clothes', 'items', 'item', 'stuff', 'me', 'my', 'do', 'please', 'tell', 'give', 'get', 'see', 'which', 'where', 'how', 'much', 'many', 'would', 'could', 'should', 'know', 'something', 'anything', 'everything', 'browse', 'check', 'display', 'offer', 'offers', 'buy', 'purchase', 'order', 'price', 'prices', 'cost', 'cheap', 'expensive', 'best', 'good', 'great', 'nice', 'cool', 'new', 'old', 'big', 'small']);
       
       const extractTerms = (text: string) => text
         .toLowerCase()
-        .replace(/[^a-z0-9\/\s\u00e0-\u00ff\u00f6\u00fc\u00e4\u00eb\u00ef\u00f4\u00e9\u00e8]/g, ' ')
+        .replace(/[^a-z0-9/\s\u00e0-\u00ff\u00f6\u00fc\u00e4\u00eb\u00ef\u00f4\u00e9\u00e8]/g, ' ')
         .split(/\s+/)
         .filter((w: string) => w.length >= 2 && !stopWords.has(w))
         .filter((w: string, i: number, arr: string[]) => arr.indexOf(w) === i);
@@ -803,7 +810,7 @@ const handleChat = async (req: Request) => {
         // Match known band/artist name patterns (2-4 consecutive non-stop-word tokens)
         // Strategy: extract 2-gram and 3-gram sequences, filter out stop-word-only n-grams
         const tokens = lower
-          .replace(/[^a-z0-9\/\s\u00e0-\u00ff]/g, ' ')
+          .replace(/[^a-z0-9/\s\u00e0-\u00ff]/g, ' ')
           .split(/\s+/)
           .filter(w => w.length >= 1);
         
@@ -828,9 +835,9 @@ const handleChat = async (req: Request) => {
         return [...new Set(phrases)];
       };
 
-      // Terms from current message only — these are highest priority (e.g. "Example Brand")
-      let currentMessageTerms = extractTerms(message);
-      let currentMessagePhrases = extractPhrases(message);
+      // Terms from current message only — these are highest priority (e.g. "Frank Zappa")
+      const currentMessageTerms = extractTerms(message);
+      const currentMessagePhrases = extractPhrases(message);
 
       // ── REFERENTIAL FOLLOW-UP DETECTION ───────────────────────────────────────
       // When user says "which of those have the singer on them?" — the current message
@@ -842,9 +849,9 @@ const handleChat = async (req: Request) => {
       if (isReferentialFollowUp && allMessages.length > 0) {
         // Extract the most recent ASSISTANT message — it contains the products just shown.
         // Pull entity terms from the last assistant message + last user message that had entities.
-        const recentAssistantMsg = [...allMessages].reverse().find((m: any) => m.role === 'assistant')?.content || '';
+        const recentAssistantMsg = [...allMessages].reverse().find((m) => m.role === 'assistant')?.content || '';
         const lastUserWithEntities = [...allMessages]
-          .filter((m: any) => m.role === 'user' && extractTerms(m.content).length > 2)
+          .filter((m) => m.role === 'user' && extractTerms(m.content).length > 2)
           .slice(-1)[0]?.content || '';
 
         const inheritedTerms = extractTerms(`${lastUserWithEntities} ${recentAssistantMsg.substring(0, 400)}`);
@@ -915,10 +922,10 @@ const handleChat = async (req: Request) => {
       
       // STRATEGY: Run embedding (if possible) and keyword search IN PARALLEL
       // This way keyword results are ready instantly even if embedding takes time
-      const searchPromises: Record<string, Promise<any>> = {};
+      const searchPromises: Record<string, PromiseLike<Dynamic>> = {};
       
-      // Vector search. A custom OpenAI key uses text-embedding-3-small.
-      // Otherwise embeddings use GEMINI_API_KEY (gemini-embedding-001).
+      // Vector search — now available for all widgets via Gemini text-embedding-004
+      // (custom key uses OpenAI text-embedding-3-small; default uses Gemini via LOVABLE_API_KEY)
       // Wrap in a 2-second timeout — embeddings normally return in <500ms; if it hangs we'd
       // rather degrade to keyword-only than block the whole response.
       {
@@ -980,7 +987,7 @@ const handleChat = async (req: Request) => {
       }
 
       // TERTIARY: Trigram FTS search — third retrieval path for fuzzy/slash-token matches.
-      // Handles: Example Brand, "Example Brand", mixed-case artist names, partial word matches.
+      // Handles: AC/DC, "Frank Zappa", mixed-case artist names, partial word matches.
       // Uses the search_csv_knowledge_fts RPC backed by the pg_trgm GIN index.
       {
         // Build a focused query from the most specific terms (avoid stop-words in the FTS query)
@@ -1025,12 +1032,12 @@ const handleChat = async (req: Request) => {
       // Execute all searches in parallel
       const searchKeys = Object.keys(searchPromises);
       const searchResults = await Promise.all(Object.values(searchPromises));
-      const searched: Record<string, any> = {};
+      const searched: Record<string, Dynamic> = {};
       searchKeys.forEach((key, i) => { searched[key] = searchResults[i]; });
       perfMark('keyword + embedding searches done');
       
-      let relevantCsvRows: any[] = [];
-      let relevantDocs: any[] = [];
+      let relevantCsvRows: CsvKnowledgeRow[] = [];
+      let relevantDocs: KnowledgeDoc[] = [];
       
       // Process vector search results if embedding succeeded
       const queryEmbedding = searched.embedding || null;
@@ -1070,7 +1077,7 @@ const handleChat = async (req: Request) => {
         // builder treats them like any other knowledge snippet. Chunk rows already
         // expose file_name, source_type, source_url, and similarity.
         if (!chunkRagResult.error && Array.isArray(chunkRagResult.data) && chunkRagResult.data.length > 0) {
-          const chunkDocs = chunkRagResult.data.map((c: any) => ({
+          const chunkDocs = chunkRagResult.data.map((c) => ({
             id: `chunk:${c.id}`,
             file_name: `${c.file_name}${typeof c.chunk_index === 'number' ? ` §${c.chunk_index}` : ''}`,
             content: c.content,
@@ -1079,7 +1086,7 @@ const handleChat = async (req: Request) => {
             similarity: c.similarity,
           }));
           console.log(`[ai-chat] Document chunk RAG: ${chunkDocs.length} chunk matches merged`);
-          relevantDocs = [...relevantDocs, ...chunkDocs].sort((a: any, b: any) => (b.similarity || 0) - (a.similarity || 0));
+          relevantDocs = [...relevantDocs, ...chunkDocs].sort((a, b) => (b.similarity || 0) - (a.similarity || 0));
         }
 
       } else {
@@ -1097,20 +1104,20 @@ const handleChat = async (req: Request) => {
         const phraseRows = searched.csvKeywordPhrase.data;
         console.log(`[ai-chat] CSV phrase keyword search: ${phraseRows.length} matches (phrases: [${currentMessagePhrases.join(', ')}])`);
 
-        const phraseRowById = new Map<string, any>();
+        const phraseRowById = new Map<string, CsvKnowledgeRow>();
         for (const r of phraseRows) {
           phraseRowById.set(r.id, r);
           phraseMatchedIds.add(r.id);
         }
 
         // Bump similarity on existing rows that are also phrase matches
-        relevantCsvRows = relevantCsvRows.map((r: any) =>
+        relevantCsvRows = relevantCsvRows.map((r) =>
           phraseRowById.has(r.id) ? { ...r, similarity: 0.99 } : r
         );
-        const existingIds = new Set(relevantCsvRows.map((r: any) => r.id));
+        const existingIds = new Set(relevantCsvRows.map((r) => r.id));
         const newRows = phraseRows
-          .filter((r: any) => !existingIds.has(r.id))
-          .map((r: any) => ({ ...r, similarity: 0.99 }));
+          .filter((r: CsvKnowledgeRow) => !existingIds.has(r.id))
+          .map((r: CsvKnowledgeRow) => ({ ...r, similarity: 0.99 }));
 
         relevantCsvRows = [...newRows, ...relevantCsvRows];
       }
@@ -1120,12 +1127,12 @@ const handleChat = async (req: Request) => {
         const wordRows = searched.csvKeywordWord.data;
         console.log(`[ai-chat] CSV word keyword search: ${wordRows.length} matches (terms: [${currentMessageTerms.join(', ')}])`);
 
-        const existingIds = new Set(relevantCsvRows.map((r: any) => r.id));
+        const existingIds = new Set(relevantCsvRows.map((r) => r.id));
         const newRows = wordRows
-          .filter((r: any) => !existingIds.has(r.id))
+          .filter((r: CsvKnowledgeRow) => !existingIds.has(r.id))
           // If phrase matches exist, word-only matches are noise — demote hard so they
           // don't crowd authoritative phrase rows out of the CSV character budget.
-          .map((r: any) => ({ ...r, similarity: phraseMatchedIds.size > 0 ? 0.55 : 0.88 }));
+          .map((r: CsvKnowledgeRow) => ({ ...r, similarity: phraseMatchedIds.size > 0 ? 0.55 : 0.88 }));
 
         relevantCsvRows = [...relevantCsvRows, ...newRows]; // Append AFTER phrase matches
       }
@@ -1133,25 +1140,25 @@ const handleChat = async (req: Request) => {
       // Merge PHRASE doc keyword results — AUTHORITATIVE, override existing similarity too
       if (searched.docKeywordPhrase && !searched.docKeywordPhrase.error && searched.docKeywordPhrase.data?.length > 0) {
         const phraseDocs = searched.docKeywordPhrase.data;
-        const phraseDocById = new Map<string, any>();
+        const phraseDocById = new Map<string, KnowledgeDoc>();
         for (const d of phraseDocs) phraseDocById.set(d.id, d);
-        relevantDocs = relevantDocs.map((d: any) =>
+        relevantDocs = relevantDocs.map((d) =>
           phraseDocById.has(d.id) ? { ...d, similarity: 0.97 } : d
         );
-        const existingDocIds = new Set(relevantDocs.map((d: any) => d.id));
+        const existingDocIds = new Set(relevantDocs.map((d) => d.id));
         const newDocs = phraseDocs
-          .filter((d: any) => !existingDocIds.has(d.id))
-          .map((d: any) => ({ ...d, similarity: 0.97 }));
+          .filter((d: KnowledgeDoc) => !existingDocIds.has(d.id))
+          .map((d: KnowledgeDoc) => ({ ...d, similarity: 0.97 }));
         relevantDocs = [...newDocs, ...relevantDocs];
       }
 
       // Merge WORD doc keyword results
       if (searched.docKeywordWord && !searched.docKeywordWord.error && searched.docKeywordWord.data?.length > 0) {
         const wordDocs = searched.docKeywordWord.data;
-        const existingDocIds = new Set(relevantDocs.map((d: any) => d.id));
+        const existingDocIds = new Set(relevantDocs.map((d) => d.id));
         const newDocs = wordDocs
-          .filter((d: any) => !existingDocIds.has(d.id))
-          .map((d: any) => ({ ...d, similarity: 0.85 }));
+          .filter((d: KnowledgeDoc) => !existingDocIds.has(d.id))
+          .map((d: KnowledgeDoc) => ({ ...d, similarity: 0.85 }));
         relevantDocs = [...relevantDocs, ...newDocs];
       }
 
@@ -1160,10 +1167,10 @@ const handleChat = async (req: Request) => {
         const textRows = searched.csvKeyword.data;
         console.log(`[ai-chat] CSV context keyword search: ${textRows.length} matches for context terms: ${searchTerms.join(', ')}`);
         
-        const existingIds = new Set(relevantCsvRows.map((r: any) => r.id));
+        const existingIds = new Set(relevantCsvRows.map((r) => r.id));
         const newRows = textRows
-          .filter((r: any) => !existingIds.has(r.id))
-          .map((r: any) => ({ ...r, similarity: 0.85 })); // Lower priority than primary
+          .filter((r: CsvKnowledgeRow) => !existingIds.has(r.id))
+          .map((r: CsvKnowledgeRow) => ({ ...r, similarity: 0.85 })); // Lower priority than primary
         
         // Append after primary results to preserve priority ordering
         relevantCsvRows = [...relevantCsvRows, ...newRows];
@@ -1174,43 +1181,43 @@ const handleChat = async (req: Request) => {
         const docTextRows = searched.docKeyword.data;
         console.log(`[ai-chat] Doc context keyword search: ${docTextRows.length} matches`);
         
-        const existingDocIds = new Set(relevantDocs.map((d: any) => d.id));
+        const existingDocIds = new Set(relevantDocs.map((d) => d.id));
         const newDocs = docTextRows
-          .filter((d: any) => !existingDocIds.has(d.id))
-          .map((d: any) => ({ ...d, similarity: 0.82 }));
+          .filter((d: KnowledgeDoc) => !existingDocIds.has(d.id))
+          .map((d: KnowledgeDoc) => ({ ...d, similarity: 0.82 }));
         
         relevantDocs = [...relevantDocs, ...newDocs];
       }
 
-      // Merge TERTIARY: trigram FTS results (handles Example Brand, fuzzy artist names, typos).
+      // Merge TERTIARY: trigram FTS results (handles AC/DC, fuzzy artist names, typos).
       // When the phrase ILIKE branch returned ZERO matches (typo case), the trigram FTS
       // path becomes authoritative — pin its top rows so they outrank generic word noise.
       if (searched.csvFts && !searched.csvFts.error && searched.csvFts.data?.length > 0) {
         const ftsRows = searched.csvFts.data;
         const phraseEmpty = phraseMatchedIds.size === 0;
         console.log(`[ai-chat] CSV FTS search: ${ftsRows.length} trigram matches (phraseEmpty=${phraseEmpty})`);
-        const existingIds = new Set(relevantCsvRows.map((r: any) => r.id));
+        const existingIds = new Set(relevantCsvRows.map((r) => r.id));
         if (phraseEmpty) {
           // Promote strong fuzzy hits to phrase-tier and prepend
           const pinned = ftsRows
-            .filter((r: any) => (r.similarity || 0) >= 0.4)
-            .map((r: any) => ({ ...r, similarity: 0.95 }));
-          const pinnedIds = new Set(pinned.map((r: any) => r.id));
+            .filter((r: CsvKnowledgeRow) => (r.similarity || 0) >= 0.4)
+            .map((r: CsvKnowledgeRow) => ({ ...r, similarity: 0.95 }));
+          const pinnedIds = new Set(pinned.map((r: CsvKnowledgeRow) => r.id));
           // Demote existing word-only rows so the fuzzy hits dominate the budget
-          relevantCsvRows = relevantCsvRows.map((r: any) =>
+          relevantCsvRows = relevantCsvRows.map((r) =>
             pinnedIds.has(r.id) ? { ...r, similarity: 0.95 } : { ...r, similarity: Math.min(r.similarity || 0.5, 0.55) }
           );
-          const newPinned = pinned.filter((r: any) => !existingIds.has(r.id));
+          const newPinned = pinned.filter((r: CsvKnowledgeRow) => !existingIds.has(r.id));
           relevantCsvRows = [...newPinned, ...relevantCsvRows];
           // Append remaining FTS rows at normal tertiary priority
           const tail = ftsRows
-            .filter((r: any) => !existingIds.has(r.id) && !pinnedIds.has(r.id))
-            .map((r: any) => ({ ...r, similarity: Math.max(0.8, r.similarity || 0.8) }));
+            .filter((r: CsvKnowledgeRow) => !existingIds.has(r.id) && !pinnedIds.has(r.id))
+            .map((r: CsvKnowledgeRow) => ({ ...r, similarity: Math.max(0.8, r.similarity || 0.8) }));
           relevantCsvRows = [...relevantCsvRows, ...tail];
         } else {
           const newFtsRows = ftsRows
-            .filter((r: any) => !existingIds.has(r.id))
-            .map((r: any) => ({ ...r, similarity: Math.max(0.8, r.similarity || 0.8) }));
+            .filter((r: CsvKnowledgeRow) => !existingIds.has(r.id))
+            .map((r: CsvKnowledgeRow) => ({ ...r, similarity: Math.max(0.8, r.similarity || 0.8) }));
           relevantCsvRows = [...relevantCsvRows, ...newFtsRows];
         }
       }
@@ -1228,27 +1235,27 @@ const handleChat = async (req: Request) => {
         // when the user mentions common bigrams like "case study". Use the FTS top
         // score as the reference so relative order is preserved across queries.
         const topFtsSim = Math.max(0.001, ftsDocs[0]?.similarity || 0);
-        const pinFor = (sim: number) => {
+        const pinFor = (sim: number | null | undefined) => {
           const norm = Math.max(0, Math.min(1, (sim || 0) / topFtsSim));
           return 0.96 + norm * 0.035; // 0.96 .. 0.995
         };
 
         // Bump similarity on existing rows that ALSO hit FTS (e.g. Trovier may be in
         // vector results too) — without this it stays stuck at its lower vector score.
-        const ftsById = new Map<string, any>(ftsDocs.map((d: any) => [d.id, d]));
-        relevantDocs = relevantDocs.map((d: any) => {
+        const ftsById = new Map<string, KnowledgeDoc>(ftsDocs.map((d: KnowledgeDoc) => [d.id, d]));
+        relevantDocs = relevantDocs.map((d) => {
           const ftsHit = ftsById.get(d.id);
           if (!ftsHit || (ftsHit.similarity || 0) < 0.4) return d;
           return { ...d, similarity: Math.max(d.similarity || 0, pinFor(ftsHit.similarity)) };
         });
-        const existingDocIds = new Set(relevantDocs.map((d: any) => d.id));
+        const existingDocIds = new Set(relevantDocs.map((d) => d.id));
         const pinned = ftsDocs
-          .filter((d: any) => (d.similarity || 0) >= 0.4 && !existingDocIds.has(d.id))
-          .map((d: any) => ({ ...d, similarity: pinFor(d.similarity) }));
-        const pinnedIds = new Set(pinned.map((d: any) => d.id));
+          .filter((d: KnowledgeDoc) => (d.similarity || 0) >= 0.4 && !existingDocIds.has(d.id))
+          .map((d: KnowledgeDoc) => ({ ...d, similarity: pinFor(d.similarity) }));
+        const pinnedIds = new Set(pinned.map((d: KnowledgeDoc) => d.id));
         const tail = ftsDocs
-          .filter((d: any) => !existingDocIds.has(d.id) && !pinnedIds.has(d.id))
-          .map((d: any) => ({ ...d, similarity: Math.max(0.8, d.similarity || 0.8) }));
+          .filter((d: KnowledgeDoc) => !existingDocIds.has(d.id) && !pinnedIds.has(d.id))
+          .map((d: KnowledgeDoc) => ({ ...d, similarity: Math.max(0.8, d.similarity || 0.8) }));
         relevantDocs = [...pinned, ...relevantDocs, ...tail];
       }
 
@@ -1259,7 +1266,7 @@ const handleChat = async (req: Request) => {
       {
         const CASE_STUDY_INTENT = /\b(case\s*stud(?:y|ies)|portfolio|project|projects|example|examples|work|industr(?:y|ies)|client|clients|reference|references|built|build|made|developed)\b/i;
         const isCaseStudyIntent = CASE_STUDY_INTENT.test(message);
-        const isCaseStudyDoc = (d: any) =>
+        const isCaseStudyDoc = (d: KnowledgeDoc) =>
           (d.source_url && /\/case-stud/i.test(d.source_url)) ||
           (d.file_name && /case\s*study/i.test(d.file_name));
         if (isCaseStudyIntent) {
@@ -1267,14 +1274,14 @@ const handleChat = async (req: Request) => {
           // (so an FTS-pinned brand-name hit like "Trovier" still beats other
           // case-study rows that came in via vector match), while still pushing
           // case studies above generic blog/marketing pages.
-          relevantDocs = relevantDocs.map((d: any) => {
+          relevantDocs = relevantDocs.map((d) => {
             if (!isCaseStudyDoc(d)) return d;
             const cur = typeof d.similarity === 'number' ? d.similarity : 0.7;
             // boostedSimilarity is used only for sort/budget — do NOT collapse to 0.99.
             return { ...d, similarity: cur, boostedSimilarity: cur * 1.1 };
           });
         }
-        relevantDocs.sort((a: any, b: any) => {
+        relevantDocs.sort((a, b) => {
           const sa = (a.boostedSimilarity ?? a.similarity ?? 0) + (isCaseStudyDoc(a) ? 0.02 : 0);
           const sb = (b.boostedSimilarity ?? b.similarity ?? 0) + (isCaseStudyDoc(b) ? 0.02 : 0);
           return sb - sa;
@@ -1285,8 +1292,8 @@ const handleChat = async (req: Request) => {
       ragCsvCount = relevantCsvRows.length;
       ragDocCount = relevantDocs.length;
       const allSimilarities = [
-        ...relevantCsvRows.map((r: any) => typeof r.similarity === 'number' ? r.similarity : null),
-        ...relevantDocs.map((d: any) => typeof d.similarity === 'number' ? d.similarity : null),
+        ...relevantCsvRows.map((r) => typeof r.similarity === 'number' ? r.similarity : null),
+        ...relevantDocs.map((d) => typeof d.similarity === 'number' ? d.similarity : null),
       ].filter((s): s is number => s !== null);
       maxSimilarity = allSimilarities.length > 0 ? Math.max(...allSimilarities) : null;
 
@@ -1374,7 +1381,7 @@ const handleChat = async (req: Request) => {
       // WIDENS CHECK: We check both content_text AND row_data.name (JSON field), because
       // some products have the type in the name ("T-shirt") but content_text may have lost it
       // after cross-product field stripping.
-      const filterByProductType = (row: any): boolean => {
+      const filterByProductType = (row: CsvKnowledgeRow): boolean => {
         if (productTypeKeywords.length === 0) return true;
         const contentLower = stripCrossProductFields(row.content_text || '').toLowerCase();
         // Also check the raw name field from row_data JSON if available
@@ -1387,7 +1394,7 @@ const handleChat = async (req: Request) => {
 
       // Process CSV RAG results (product data, etc.)
       // Sort by similarity DESC so phrase matches (0.97) come before word matches (0.88)
-      relevantCsvRows.sort((a: any, b: any) => (b.similarity || 0) - (a.similarity || 0));
+      relevantCsvRows.sort((a, b) => (b.similarity || 0) - (a.similarity || 0));
       if (relevantCsvRows.length > 0) {
         hasKnowledgeToSearch = true;
         
@@ -1404,7 +1411,7 @@ const handleChat = async (req: Request) => {
         }
         
         console.log(`[ai-chat] CSV total: ${typeFilteredRows.length} matches after type filter (vector + keyword + FTS)`);
-        const top3 = typeFilteredRows.slice(0, 3).map((r: any) => {
+        const top3 = typeFilteredRows.slice(0, 3).map((r) => {
           const name = (typeof r.row_data === 'object' && r.row_data !== null)
             ? (r.row_data.name || r.row_data.title || r.row_data.product_name || '?')
             : '?';
@@ -1450,9 +1457,9 @@ const handleChat = async (req: Request) => {
         hasKnowledgeToSearch = true;
         console.log(`[ai-chat] Document total: ${relevantDocs.length} matches (vector + keyword)`);
         
-        const driveDocs = relevantDocs.filter((d: any) => d.source_type === 'google_drive');
-        const websiteDocs = relevantDocs.filter((d: any) => d.source_type === 'website');
-        const otherDocs = relevantDocs.filter((d: any) => d.source_type !== 'google_drive' && d.source_type !== 'website');
+        const driveDocs = relevantDocs.filter((d) => d.source_type === 'google_drive');
+        const websiteDocs = relevantDocs.filter((d) => d.source_type === 'website');
+        const otherDocs = relevantDocs.filter((d) => d.source_type !== 'google_drive' && d.source_type !== 'website');
         
         let docCharsUsed = 0;
         
@@ -1589,14 +1596,14 @@ const handleChat = async (req: Request) => {
         verifiedUrls.add(cal.replace(/[.,;]+$/, ''));
       }
       if (brandDisclosureOf(widgetConfig) === 'on_request' && asksAboutProvider(String(message || ''))) {
-        verifiedUrls.add('https://your-domain.example');
+        verifiedUrls.add('https://zerohassle.ai');
       }
       if (!whiteLabel) {
         // Legacy/default calendar URL — kept for ZeroHassle's own (non-white-label) widgets only
-        verifiedUrls.add('https://meetings.example.com/your-team/zerohassle');
-        verifiedUrls.add('https://meetings.example.com/your-team');
-        verifiedUrls.add('https://meetings.example.com/your-team/example-support');
-        verifiedUrls.add('https://your-domain.example/privacy');
+        verifiedUrls.add('https://meetings.hubspot.com/roy117/zerohassle');
+        verifiedUrls.add('https://meetings.hubspot.com/roy117');
+        verifiedUrls.add('https://meetings.hubspot.com/roy117/interactivated-ai-support');
+        verifiedUrls.add('https://zerohassle.ai/privacy');
       }
       // Tenant's own privacy / terms URLs — referenced by the consent notice.
       for (const u of [widgetConfig.privacy_url, widgetConfig.terms_url]) {
@@ -1743,7 +1750,7 @@ IMPORTANT - RESOLVED SESSION HANDLING:
       const supportHours: string | null = supportStatus.hoursText(promptLang);
       const scheduleLabel = (widgetConfig.schedule_label || '').trim() || `${brandName} opening hours`;
       const knownVisitorEmails = extractVisitorEmails([
-        ...((fetched.allMessages?.data || []) as any[]).filter((m: any) => !m.is_human_agent),
+        ...((fetched.allMessages?.data || []) as ChatHistoryMessage[]).filter((m) => !m.is_human_agent),
         { role: 'user', content: String(message || '') },
       ]);
       const consentExample = buildConsentNotice(widgetConfig, 'en');
@@ -1869,9 +1876,9 @@ ${!supportStatus.isOpenNow ? `- IMPORTANT: ${brandName} is CLOSED right now. Whe
 
       // Build inference corpus from latest message + last 6 visitor turns.
       const recentUserText = (fetched.allMessages?.data || [])
-        .filter((m: any) => m.role === 'user' && !m.is_human_agent)
+        .filter((m: ChatHistoryMessage) => m.role === 'user' && !m.is_human_agent)
         .slice(-6)
-        .map((m: any) => String(m.content || ''))
+        .map((m: ChatHistoryMessage) => String(m.content || ''))
         .join(' \n ');
       const industryCorpus = `${recentUserText} \n ${String(message || '')}`;
 
@@ -2108,7 +2115,7 @@ CASE STUDIES & PORTFOLIO LINKS — MANDATORY:
 - When you reference a past project, client, or case study by name (e.g. "Managed", "Adyen", "London marketplace project"), you MUST link to its case study page using markdown: [Project Name](full_case_study_url).
 - Use the EXACT source_url from the "RELEVANT KNOWLEDGE" section — never invent a URL.
 - Naming a project without linking to its case study page is a failure. Always link.
-- Example: "We built a scalable marketplace for [Managed in London](https://www.example.test/case-studies/managed)."
+- Example: "We built a scalable marketplace for [Managed in London](https://www.interactivated.me/case-studies/managed)."
 ` : `
 
 CRITICAL — YOUR KNOWLEDGE CAPABILITIES:
@@ -2134,20 +2141,20 @@ PRODUCT LINKS — MANDATORY OUTPUT FORMAT:
 - You may ONLY list a product if its product_url appears VERBATIM in the "RELEVANT PRODUCT/CSV DATA" section below.
 - If you cannot find a product's exact URL in the data section, DO NOT list that product at all. Do not guess, invent, or construct a URL.
 - It is FAR BETTER to list 3 products with correct URLs than to list 10 products where 7 have fabricated URLs.
-- If you only have data for 3 Example Brand products, list only those 3. Do not add more from memory.
+- If you only have data for 3 AC/DC products, list only those 3. Do not add more from memory.
 - NEVER use your training knowledge to generate product URLs — you must only use URLs from the data sections below.
 
 ⚠️ CRITICAL — DO NOT LIST PRODUCTS FROM CROSS-REFERENCE FIELDS:
 - The product data may contain fields listing RELATED or ASSOCIATED products (such as "size_color_combinations", "related products", "also bought"). These fields show OTHER products that were sold alongside this one.
 - You MUST NEVER present products from these cross-reference fields as if they are separate listable results. They do NOT have their own verified URLs in the data.
 - ONLY list products that appear as their OWN row in the RELEVANT PRODUCT/CSV DATA section, with their own "product_url" field.
-- Example of what NOT to do: A shirt row mentions "Example Brand Hooded Sweater" in a size_color_combinations field → do NOT list the sweater as a product, it has no verified URL.
+- Example of what NOT to do: A shirt row mentions "AC/DC Hooded Sweater" in a size_color_combinations field → do NOT list the sweater as a product, it has no verified URL.
 - If the visitor asked for shirts, ONLY list items that are shirts. Do not present hoodies, sweaters, or caps even if they appear in cross-reference fields of shirt rows.
 
 URL VALIDATION — CRITICAL ANTI-HALLUCINATION RULE:
 - You MUST ONLY use URLs that appear EXACTLY (character-for-character) in the "RELEVANT PRODUCT/CSV DATA" section below.
 - NEVER construct, guess, or infer URLs. Even if a URL "looks right" based on a pattern, DO NOT use it unless it appears VERBATIM in the data below.
-- NEVER derive a URL from a product name by converting it to a slug (e.g., "Example Brand Logo T-Shirt" → "domain.com/example-brand-logo-tee"). This is FORBIDDEN even if you have seen this URL pattern on the site.
+- NEVER derive a URL from a product name by converting it to a slug (e.g., "AC/DC Logo T-Shirt" → "domain.com/ac-dc-logo-t-shirt"). This is FORBIDDEN even if you have seen this URL pattern on the site.
 - If you want to reference a page but do NOT have its exact URL in your data, simply mention the page by name WITHOUT a link, or direct the visitor to browse the main website.
 - WRONG: Constructing any URL by combining a domain + slug you invented (e.g., domain.com/some-product-name)
 - RIGHT: Only using URLs that appear word-for-word in the RELEVANT PRODUCT/CSV DATA sections
@@ -2158,31 +2165,31 @@ URL VALIDATION — CRITICAL ANTI-HALLUCINATION RULE:
 CATEGORY & BROWSE LINKS — IMPORTANT:
 - When you suggest the visitor "browse" a category, collection, or section of the website, you MUST find the MOST SPECIFIC URL possible from the verified registry.
 - PRIORITY ORDER for browse links:
-  1. Artist/brand-specific category page (e.g., https://example-shop.test/example-brand if the visitor asked about Example Brand)
-  2. Sub-category page (e.g., https://example-shop.test/catalog/t-shirts)
-  3. Top-level category page (e.g., https://example-shop.test/catalog)
-- To find an artist-specific URL: look in the verified registry for a URL containing the artist's name (e.g., "example-brand", "example-brand", "example-brand"). If found, use THAT as the browse link.
-- NEVER send visitors to a generic category (like "Catalog") when a more specific artist or sub-category URL is available.
+  1. Artist/brand-specific category page (e.g., https://www.babashop.nl/frank-zappa if the visitor asked about Frank Zappa)
+  2. Sub-category page (e.g., https://www.babashop.nl/band-merchandise/t-shirts)
+  3. Top-level category page (e.g., https://www.babashop.nl/band-merchandise)
+- To find an artist-specific URL: look in the verified registry for a URL containing the artist's name (e.g., "frank-zappa", "motorhead", "acdc"). If found, use THAT as the browse link.
+- NEVER send visitors to a generic category (like "Band Merchandise") when a more specific artist or sub-category URL is available.
 - If a matching category URL exists, you MUST format it as a clickable markdown link.
 - NEVER mention a category as plain text when its URL is available in the registry — always make it clickable.
 - Examples of WRONG vs RIGHT:
-  - WRONG (too generic): "Browse our [Catalog](https://example-shop.test/catalog) collection"
-  - RIGHT (specific): "Browse our [Example Brand collection](https://example-shop.test/example-brand) directly"
+  - WRONG (too generic): "Browse our [Band Merchandise](https://www.babashop.nl/band-merchandise) collection"
+  - RIGHT (specific): "Browse our [Frank Zappa collection](https://www.babashop.nl/frank-zappa) directly"
 
 CONVERSATION CONTEXT — CRITICAL:
-- Pay close attention to the FULL conversation history. If the visitor was asking about a specific brand (e.g., Example Brand), category (e.g., shirts), or topic, STAY ON THAT TOPIC in follow-up messages.
+- Pay close attention to the FULL conversation history. If the visitor was asking about a specific brand (e.g., Motörhead), category (e.g., shirts), or topic, STAY ON THAT TOPIC in follow-up messages.
 - When the visitor says "show me more", "what else", "any others?", they mean MORE of the SAME topic/brand/category they were discussing.
 - Do NOT randomly switch to a different band, category, or product type unless the visitor explicitly asks for something different.
-- If the visitor asked about "Example Brand shirts", your follow-up results MUST also be Example Brand shirts — not pants, not a different band.
+- If the visitor asked about "Motörhead shirts", your follow-up results MUST also be Motörhead shirts — not pants, not a different band.
 
 EXAMPLE OUTPUT (follow this pattern EXACTLY):
-Here are some Example Brand shirts I found:
+Here are some Motörhead shirts I found:
 
-[![Example Brand - Classic Tee - T-Shirt](https://shop.example-shop.test/media/catalog/product/example.jpg)](https://example-shop.test/products/classic-tee)
-**[Example Brand - Classic Tee - T-Shirt](https://example-shop.test/products/classic-tee)** — €24.00
+[![Motörhead - Ace Of Spades - T-Shirt](https://magento.babashop.nl/media/catalog/product/example.jpg)](https://www.babashop.nl/motorhead-ace-of-spades-t-shirt)
+**[Motörhead - Ace Of Spades - T-Shirt](https://www.babashop.nl/motorhead-ace-of-spades-t-shirt)** — €24.00
 
-[![Example Brand - Logo Tee - T-Shirt](https://shop.example-shop.test/media/catalog/product/example2.jpg)](https://example-shop.test/products/logo-tee)
-**[Example Brand - Logo Tee - T-Shirt](https://example-shop.test/products/logo-tee)** — €24.00
+[![Motörhead - Gimme Some - T-Shirt](https://magento.babashop.nl/media/catalog/product/example2.jpg)](https://www.babashop.nl/motorhead-gimme-some-t-shirt)
+**[Motörhead - Gimme Some - T-Shirt](https://www.babashop.nl/motorhead-gimme-some-t-shirt)** — €24.00
 
 PRODUCT DISPLAY FORMAT — MANDATORY:
 For EVERY product you list, you MUST use this EXACT format when image data exists (check "product images" field):
@@ -2550,16 +2557,12 @@ CRITICAL OVERRIDE FOR OUTDATED INSTRUCTIONS:
       }
     }
 
-    if (!apiKey) {
-      throw new Error('No chat model configured. Set GEMINI_API_KEY or LOVABLE_API_KEY, or add a custom AI API key on the widget.');
-    }
-
     // Reuse conversation history from parallel fetch (no duplicate DB call)
     let conversationHistory: Array<{ role: string; content: string }> = [];
     if (allMessages.length > 0) {
       conversationHistory = allMessages
-        .filter((msg: any) => !msg.is_human_agent)
-        .map((msg: any) => ({
+        .filter((msg: ChatHistoryMessage) => !msg.is_human_agent)
+        .map((msg: ChatHistoryMessage) => ({
           role: msg.role,
           content: msg.content
         }));
@@ -2617,7 +2620,7 @@ CRITICAL — ANSWER ONLY THE CURRENT QUESTION:
 
 COMPLETENESS RULE:
 - NEVER write an incomplete sentence. Every sentence you produce MUST be grammatically complete.
-- NEVER say "check the" or "visit the" without specifying EXACTLY what to check or visit (e.g. "check the Example AI website at https://example-ai.test").
+- NEVER say "check the" or "visit the" without specifying EXACTLY what to check or visit (e.g. "check the AutoMind website at https://goautomind.com").
 - If you do not know the specific name or URL of a resource, do NOT reference it at all. Instead, offer to connect the visitor with the support team.
 - NEVER reference a page, section, or feature you cannot fully name or link to.`;
 
@@ -2637,7 +2640,7 @@ COMPLETENESS RULE:
     const knownEmail: string | null = extractVisitorEmails([
       ...conversationHistory, { role: 'user', content: String(message || '') },
     ])[0] || null;
-    const fillEmailArg = (name: string, args: Record<string, any>) => fillEmailArgPure(name, args, knownEmail);
+    const fillEmailArg = (name: string, args: Record<string, Dynamic>) => fillEmailArgPure(name, args, knownEmail);
     const fillToolArgsJson = (name: string, raw: string): string => {
       try { return JSON.stringify(fillEmailArg(name, JSON.parse(raw || '{}'))); } catch { return raw; }
     };
@@ -2876,7 +2879,7 @@ COMPLETENESS RULE:
     const userForcesEscalation = forceEscalationPatterns.some(pattern => pattern.test(message));
     
     // Use resolved session from parallel fetch (no extra DB call)
-    let sessionWasResolved = !!fetched.resolvedSession?.data;
+    const sessionWasResolved = !!fetched.resolvedSession?.data;
     
     console.log('[ai-chat] Escalation check:', { 
       userForcesEscalation, 
@@ -2884,7 +2887,7 @@ COMPLETENESS RULE:
       message: message.substring(0, 100) 
     });
 
-    const requestBody: any = {
+    const requestBody: Record<string, Dynamic> = {
       model: model,
       messages: messagesForAI,
       stream: true,
@@ -2894,7 +2897,7 @@ COMPLETENESS RULE:
     // live agent can take over (offline / outside schedule / handoff disabled),
     // and schedule_callback when the tenant has no booking link.
     const activeTools = filterToolsForTenant(tools, { agentsOnline, handoffEnabled, schedulingAvailable });
-    const humanToolAvailable = activeTools.some((t: any) => t.function.name === 'request_human_support');
+    const humanToolAvailable = activeTools.some((t: ToolDefinition) => t.function.name === 'request_human_support');
     {
       requestBody.tools = activeTools;
       
@@ -2935,7 +2938,7 @@ COMPLETENESS RULE:
 
       // Convert OpenAI-format tools → Gemini functionDeclarations format.
       // Gemini does NOT accept the JSON-schema "additionalProperties" key — strip it.
-      const stripUnsupportedSchemaKeys = (schema: any): any => {
+      const stripUnsupportedSchemaKeys = (schema: unknown): unknown => {
         if (!schema || typeof schema !== 'object') return schema;
         if (Array.isArray(schema)) return schema.map(stripUnsupportedSchemaKeys);
         const out: Record<string, unknown> = {};
@@ -2946,7 +2949,7 @@ COMPLETENESS RULE:
         return out;
       };
       const functionDeclarations = activeTools.length > 0
-        ? activeTools.map((t: any) => ({
+        ? activeTools.map((t: ToolDefinition) => ({
             name: t.function.name,
             description: t.function.description,
             parameters: stripUnsupportedSchemaKeys(t.function.parameters),
@@ -2972,10 +2975,10 @@ COMPLETENESS RULE:
       // Returns a string (the user-facing tool result) and an optional restoredTickets payload.
       const executeGeminiTool = async (
         name: string,
-        args: Record<string, any>
-      ): Promise<{ resultText: string; restoredTickets?: any }> => {
+        args: Record<string, Dynamic>
+      ): Promise<{ resultText: string; restoredTickets?: RestoredTickets }> => {
         args = fillEmailArg(name, args || {});
-        if (!activeTools.some((t: any) => t.function.name === name)) {
+        if (!activeTools.some((t: ToolDefinition) => t.function.name === name)) {
           return { resultText: name === 'request_human_support'
             ? "There is no live chat employee available right now. I can send your message to the support team (I'll need your email address), or email you a copy of this conversation."
             : `Tool ${name} is not available right now.` };
@@ -3100,7 +3103,7 @@ COMPLETENESS RULE:
             if (!data?.success) return { resultText: "The verification code appears to be invalid or expired. Please check the code and try again." };
             const tickets = data.tickets || [];
             const ticketCount = tickets.length;
-            const ticketWithConvo = tickets.find((t: any) => t.conversation_id);
+            const ticketWithConvo = tickets.find((t: Dynamic) => t.conversation_id);
             const mostRecentConversationId = ticketWithConvo?.conversation_id || null;
             const restoredTickets = { email, tickets, widgetId: widgetConfig?.id || null, conversationId: mostRecentConversationId };
             const text = ticketCount > 0
@@ -3193,7 +3196,7 @@ COMPLETENESS RULE:
       };
 
       // Tool-call loop (max 3 rounds)
-      let restoredTicketsPayload: any = null;
+      let restoredTicketsPayload: RestoredTickets | null = null;
       let finalText = '';
       const maxRounds = 3;
 
@@ -3226,9 +3229,9 @@ COMPLETENESS RULE:
 
         const geminiData = await geminiRes.json();
         const candidate = geminiData?.candidates?.[0];
-        const parts = candidate?.content?.parts || [];
-        const functionCalls = parts.filter((p: any) => p?.functionCall).map((p: any) => p.functionCall);
-        const textParts = parts.filter((p: any) => typeof p?.text === 'string').map((p: any) => p.text).join('');
+        const parts: GeminiPart[] = candidate?.content?.parts || [];
+        const functionCalls = parts.filter((p) => p?.functionCall).map((p) => p.functionCall!);
+        const textParts = parts.filter((p) => typeof p?.text === 'string').map((p) => p.text).join('');
 
         console.log(`[ai-chat] Gemini round ${round + 1}: ${functionCalls.length} fn calls, ${textParts.length} text chars`);
 
@@ -3267,13 +3270,13 @@ COMPLETENESS RULE:
       if (!finalText || !finalText.trim()) {
         console.warn('[ai-chat] Direct Gemini returned empty output — retrying without tools');
         try {
-          const retryBody = { ...geminiBody };
-          delete (retryBody as any).tools;
-          delete (retryBody as any).tool_config;
+          const retryBody: Record<string, unknown> = { ...geminiBody };
+          delete retryBody.tools;
+          delete retryBody.tool_config;
           const rr = await fetch(geminiEndpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(retryBody) });
           if (rr.ok) {
             const rd = await rr.json();
-            finalText = (rd?.candidates?.[0]?.content?.parts || []).filter((p: any) => typeof p?.text === 'string').map((p: any) => p.text).join('');
+            finalText = ((rd?.candidates?.[0]?.content?.parts || []) as GeminiPart[]).filter((p) => typeof p?.text === 'string').map((p) => p.text).join('');
           }
         } catch (e) { console.error('[ai-chat] empty-output retry failed:', e); }
       }
@@ -3321,7 +3324,7 @@ COMPLETENESS RULE:
 
     // Attempt the API call — on 500 from the Lovable gateway, retry once with a lighter fallback model
     perfMark(`calling AI model=${model} stream=${requestBody.stream !== false}`);
-    let response = await fetch(apiUrl, {
+    const response = await fetch(apiUrl, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${apiKey}`,
@@ -3461,11 +3464,11 @@ COMPLETENESS RULE:
       let sseBuffer = '';
       let fullContent = '';
       let hasToolCalls = false;
-      let toolCallBuffers: Record<number, { id: string; name: string; arguments: string }> = {};
+      const toolCallBuffers: Record<number, { id: string; name: string; arguments: string }> = {};
 
       // Helper to parse SSE lines from a buffer
-      const parseSseLines = (buf: string): { lines: Array<{ line: string; parsed?: any; isDone?: boolean }>; remaining: string } => {
-        const lines: Array<{ line: string; parsed?: any; isDone?: boolean }> = [];
+      const parseSseLines = (buf: string): { lines: Array<{ line: string; parsed?: Dynamic; isDone?: boolean }>; remaining: string } => {
+        const lines: Array<{ line: string; parsed?: Dynamic; isDone?: boolean }> = [];
         let remaining = buf;
         let newlineIdx: number;
         while ((newlineIdx = remaining.indexOf('\n')) !== -1) {
@@ -3718,9 +3721,10 @@ COMPLETENESS RULE:
         // We need to process tools and return a single JSON response
         const toolChoice = data.choices[0];
         if (toolChoice.message.tool_calls && toolChoice.message.tool_calls.length > 0) {
-          console.log('Processing tool calls:', toolChoice.message.tool_calls.map((tc: any) => tc.function.name));
+          console.log('Processing tool calls:', toolChoice.message.tool_calls.map((tc: ToolCall) => tc.function.name));
           
           const toolResults: string[] = [];
+          let restoredTicketsForWidget: RestoredTickets | null = null;
           
           // Process all tool calls (reusing existing tool handling code)
           for (const toolCall of toolChoice.message.tool_calls) {
@@ -3964,7 +3968,7 @@ COMPLETENESS RULE:
                   const tickets = data.tickets || [];
                   if (tickets.length > 0) {
                     // Tickets are already sorted by created_at desc, so first one with conversation_id is most recent
-                    const ticketWithConvo = tickets.find((t: any) => t.conversation_id);
+                    const ticketWithConvo = tickets.find((t: Dynamic) => t.conversation_id);
                     if (ticketWithConvo) {
                       mostRecentConversationId = ticketWithConvo.conversation_id;
                       console.log('Found most recent conversation:', mostRecentConversationId);
@@ -3972,7 +3976,7 @@ COMPLETENESS RULE:
                   }
                   
                   // Store restored tickets data to be sent back to frontend for persistent storage
-                  (toolResults as any).restoredTickets = {
+                  restoredTicketsForWidget = {
                     email: email,
                     tickets: tickets,
                     widgetId: widgetConfig?.id || null,
@@ -4285,14 +4289,14 @@ COMPLETENESS RULE:
         }
       }
       
-      const responseData: any = { 
+      const responseData: Record<string, Dynamic> = { 
         response: fullToolResponse,
         silent: false,
         isSearchingKnowledge: hasKnowledgeToSearch
       };
       
-      if ((toolResults as any).restoredTickets) {
-        responseData.restoredTickets = (toolResults as any).restoredTickets;
+      if (restoredTicketsForWidget) {
+        responseData.restoredTickets = restoredTicketsForWidget;
       }
       
       if (conversationId && conversationHistory.length >= 2) {
@@ -4310,7 +4314,7 @@ COMPLETENESS RULE:
       const choice = data.choices[0];
 
       if (choice.message.tool_calls && choice.message.tool_calls.length > 0) {
-        console.log('AI requested tool calls:', choice.message.tool_calls.map((tc: any) => tc.function.name));
+        console.log('AI requested tool calls:', choice.message.tool_calls.map((tc: ToolCall) => tc.function.name));
         
         const toolResults: string[] = [];
         
@@ -4386,4 +4390,5 @@ COMPLETENESS RULE:
   }
 };
 
-serve(withTurnTracking(handleChat as (req: Request) => Promise<Response>));
+// Order matters: prove conversation ownership first, then de-duplicate the turn, then answer.
+serve(withConversationAccess(withTurnTracking(handleChat as (req: Request) => Promise<Response>)));

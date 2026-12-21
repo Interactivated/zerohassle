@@ -4,7 +4,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
 import { adminCorsHeaders, handleCorsPreflightRequest, corsResponse, corsErrorResponse, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP } from "../_shared/cors.ts";
 import { requireAuth } from "../_shared/auth.ts";
 
-const logStep = (step: string, details?: any) => {
+const logStep = (step: string, details?: unknown) => {
   const detailsStr = details ? ` - ${JSON.stringify(details)}` : '';
   console.log(`[CHANGE-SUBSCRIPTION-PLAN] ${step}${detailsStr}`);
 };
@@ -12,16 +12,16 @@ const logStep = (step: string, details?: any) => {
 // Price ID to plan mapping
 const PRICE_TO_PLAN: Record<string, { plan: string; limit: number }> = {
   // Current price IDs
-  'price_PRO_MONTHLY': { plan: 'pro', limit: 3 },
-  'price_PRO_ANNUAL': { plan: 'pro', limit: 3 },
-  'price_PLUS_MONTHLY': { plan: 'plus', limit: 5 },
-  'price_PLUS_ANNUAL': { plan: 'plus', limit: 5 },
+  'price_1SqYPxIzPLuAYVY4QmsD8Rvj': { plan: 'pro', limit: 3 },
+  'price_1SqYQnIzPLuAYVY4KuEzYkHA': { plan: 'pro', limit: 3 },
+  'price_1SqYQtIzPLuAYVY4IVOZ4zFz': { plan: 'plus', limit: 5 },
+  'price_1SqYQvIzPLuAYVY4CKMq3I3x': { plan: 'plus', limit: 5 },
   // Legacy price IDs
-  'price_PRO_MONTHLY_LEGACY': { plan: 'pro', limit: 3 },
-  'price_PRO_ANNUAL_LEGACY': { plan: 'pro', limit: 3 },
-  'price_PLUS_MONTHLY_LEGACY': { plan: 'plus', limit: 5 },
-  'price_PLUS_ANNUAL_LEGACY': { plan: 'plus', limit: 5 },
-  'price_PLUS_LEGACY': { plan: 'plus', limit: 5 },
+  'price_1SJrZnIzPLuAYVY42HjiEdE2': { plan: 'pro', limit: 3 },
+  'price_1SJrZyIzPLuAYVY4bsMXvpIa': { plan: 'pro', limit: 3 },
+  'price_1SJra9IzPLuAYVY4r2LUsHSe': { plan: 'plus', limit: 5 },
+  'price_1SJraMIzPLuAYVY4yuO4A2j4': { plan: 'plus', limit: 5 },
+  'price_1SJjBGIzPLuAYVY4tJoJI8zj': { plan: 'plus', limit: 5 },
 };
 
 serve(async (req) => {

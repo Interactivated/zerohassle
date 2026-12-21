@@ -1,6 +1,6 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.74.0";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.74.0";
 import { adminCorsHeaders, handleCorsPreflightRequest, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP, corsResponse, corsErrorResponse } from "../_shared/cors.ts";
 import { generateEmbedding } from "../_shared/embeddings.ts";
 import {
@@ -9,7 +9,7 @@ import {
   isAllowedDriveMimeType,
   MAX_DOCUMENT_CHAR_LENGTH,
 } from "../_shared/validation.ts";
-import { requireAdminAuth } from "../_shared/auth.ts";
+import { requireCronOrAdmin } from "../_shared/internal-auth.ts";
 import { parseTabularContent } from "../_shared/csv-parser.ts";
 import { flattenRowToText } from "../_shared/chunking.ts";
 
@@ -131,14 +131,14 @@ function isCsvFile(file: DriveFile): boolean {
 
 function sanitizeCell(value: string): string {
   const trimmed = value.trim();
-  if (/^[=+@\-]/.test(trimmed)) {
+  if (/^[=+@-]/.test(trimmed)) {
     return "'" + trimmed.substring(0, 999);
   }
   return trimmed.substring(0, 1000);
 }
 
 async function syncCsvFileToCsvKnowledge(
-  supabase: ReturnType<typeof createClient>,
+  supabase: SupabaseClient,
   widgetId: string,
   fileName: string,
   content: string,
@@ -373,25 +373,16 @@ serve(async (req: Request) => {
     return rateLimitResponse;
   }
 
-  // Require admin authentication for Drive sync
   if (!supabaseAdmin) {
     return corsErrorResponse('Server configuration error', 500, adminCorsHeaders);
   }
 
-  const authResult = await requireAdminAuth(req, {
-    supabaseClient: supabaseAdmin,
-    corsHeaders: adminCorsHeaders,
-    logger: (message, context) => {
-      console.warn('[sync-google-drive] Auth warning:', message, context);
-    },
-  });
-
-  if ('response' in authResult) {
-    return authResult.response;
+  // Scheduled job (CRON_SECRET), another function, or an administrator from the dashboard.
+  const gate = await requireCronOrAdmin(req, supabaseAdmin, adminCorsHeaders);
+  if ('response' in gate) {
+    return gate.response;
   }
-
-  const adminUser = authResult.user;
-  console.log('[sync-google-drive] Authenticated admin (redacted)');
+  console.log('[sync-google-drive] Authorized via', gate.via);
 
   if (req.method !== 'POST' && req.method !== 'GET') {
     return corsErrorResponse('Method not allowed', 405, adminCorsHeaders);

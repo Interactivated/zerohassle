@@ -12,8 +12,9 @@ const Progress = React.forwardRef<
   ProgressProps
 >(({ className, value, indicatorClassName, style, ...props }, ref) => {
   // Extract custom color from CSS variables if provided
-  const bgColor = (style as any)?.['--progress-background'];
-  const fgColor = (style as any)?.['--progress-foreground'];
+  const cssVars = style as Record<string, string | undefined> | undefined;
+  const bgColor = cssVars?.['--progress-background'];
+  const fgColor = cssVars?.['--progress-foreground'];
   
   return (
     <ProgressPrimitive.Root

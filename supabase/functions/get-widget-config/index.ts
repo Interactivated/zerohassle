@@ -41,6 +41,9 @@ interface WidgetConfig {
   };
 }
 
+// Hostname (optionally with a port): letters, digits, dots, hyphens and underscores only.
+const SAFE_DOMAIN_RE = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?(:\d{1,5})?$/i;
+
 Deno.serve(async (req) => {
   // Handle CORS preflight requests
   if (req.method === 'OPTIONS') {
@@ -71,31 +74,39 @@ Deno.serve(async (req) => {
     }
 
     // Normalize domain (strip protocol, www, path, lowercase)
-    const normalized = domain
+    const rawDomain = typeof domain === 'string' ? domain.trim() : '';
+    const normalized = rawDomain
       .toLowerCase()
       .replace(/^https?:\/\//, '')
       .replace(/^www\./, '')
       .split('/')[0];
 
+    // The domain is used in database filters below. Only plain hostnames
+    // (optionally with a port) are accepted, so a crafted value can never add
+    // extra filter clauses or array elements.
+    if (!SAFE_DOMAIN_RE.test(normalized) || rawDomain.length > 255 || !/^[a-z0-9.:/_-]+$/i.test(rawDomain)) {
+      return new Response(
+        JSON.stringify({ error: 'Invalid domain' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
     console.log('[get-widget-config] Fetching widget config for domain');
 
     // Check IP/domain whitelist (support www variants)
-    const whitelistCandidates = [
-      domain,
+    const whitelistCandidates = Array.from(new Set([
+      rawDomain,
       normalized,
       `www.${normalized}`,
       clientIP !== 'unknown' ? clientIP : null,
-    ].filter(Boolean) as string[];
+    ].filter(Boolean) as string[]));
 
-    const whitelistOr = whitelistCandidates
-      .map((v) => `ip_address.eq.${v}`)
-      .join(',');
-
+    // Values are passed as a parameter list (no hand-built filter string).
     const { data: whitelistCheck, error: whitelistError } = await supabase
       .from('ip_whitelist')
       .select('*')
       .eq('enabled', true)
-      .or(whitelistOr)
+      .in('ip_address', whitelistCandidates)
       .limit(1)
       .maybeSingle();
 
@@ -117,7 +128,7 @@ Deno.serve(async (req) => {
     const { data: domainConfig, error: domainError } = await supabase
       .from('widget_configurations')
       .select('*')
-      .in('domain', [normalized, `www.${normalized}`, domain])
+      .in('domain', [normalized, `www.${normalized}`, rawDomain])
       .eq('enabled', true)
       .maybeSingle();
 
@@ -131,7 +142,7 @@ Deno.serve(async (req) => {
       const { data: alias, error: aliasError } = await supabase
         .from('widget_domain_aliases')
         .select('widget_id')
-        .in('domain', [normalized, `www.${normalized}`, domain])
+        .in('domain', [normalized, `www.${normalized}`, rawDomain])
         .maybeSingle();
 
       if (aliasError) {
@@ -162,7 +173,7 @@ Deno.serve(async (req) => {
         .from('widget_configurations')
         .select('*')
         .eq('enabled', true)
-        .or(`staging_domains.cs.{${normalized}},staging_domains.cs.{www.${normalized}}`)
+        .overlaps('staging_domains', [normalized, `www.${normalized}`])
         .maybeSingle();
 
       if (stagingError) {
@@ -258,7 +269,7 @@ Deno.serve(async (req) => {
       widgetVersion = 'canary';
     }
     const versionFolder = widgetVersion === 'canary' ? 'canary' : 'live';
-    const cssUrl = `https://your-domain.example/${versionFolder}/zerohassle-chat-widget.css`;
+    const cssUrl = `https://zerohassle.ai/${versionFolder}/zerohassle-chat-widget.css`;
 
     // Apply draft overrides for canary visitors only. Production domains
     // always see the last-published config — never an in-progress draft.

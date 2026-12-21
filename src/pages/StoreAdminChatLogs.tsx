@@ -57,7 +57,7 @@ interface ChatMessage {
   role: string;
   content: string;
   created_at: string;
-  is_human_agent: boolean;
+  is_human_agent: boolean | null;
 }
 
 export default function StoreAdminChatLogs() {
@@ -371,11 +371,12 @@ export default function StoreAdminChatLogs() {
         setDateFrom(startOfDay(now));
         setDateTo(now);
         break;
-      case 'yesterday':
+      case 'yesterday': {
         const yesterday = subDays(now, 1);
         setDateFrom(startOfDay(yesterday));
         setDateTo(startOfDay(now));
         break;
+      }
       case 'this-week':
         setDateFrom(startOfWeek(now, { weekStartsOn: 1 }));
         setDateTo(now);

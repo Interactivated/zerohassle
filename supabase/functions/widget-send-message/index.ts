@@ -107,6 +107,12 @@ serve(async (req: Request) => {
         console.log('[widget-send-message] Access denied (redacted)');
         return corsErrorResponse("Unauthorized", 403, corsHeaders);
       }
+      // Visitors may only write their own messages. Assistant replies are
+      // written by the chat function, agent replies by signed-in agents.
+      if (role !== undefined && role !== null && role !== "user") {
+        console.log('[widget-send-message] Visitor attempted a non-visitor role');
+        return corsErrorResponse("Visitors can only send visitor messages", 403, corsHeaders);
+      }
       console.log('[widget-send-message] Visitor session validated');
     }
 
@@ -170,7 +176,7 @@ serve(async (req: Request) => {
       .select('domain')
       .eq('widget_id', widgetConfig.id);
     for (const row of aliasRows || []) {
-      const n = normalizeDomain((row as any).domain);
+      const n = normalizeDomain(row.domain);
       if (n) allowedDomains.add(n);
     }
 
@@ -198,7 +204,7 @@ serve(async (req: Request) => {
       }
     }
 
-    const insertData: any = {
+    const insertData: Record<string, unknown> = {
       conversation_id: conversationId,
       role: normalizedRole,
       content: sanitizePlainText(stripPromptInjection(content.toString()), 8000),
@@ -261,7 +267,9 @@ serve(async (req: Request) => {
             .from("support_sessions")
             .update({ 
               updated_at: new Date().toISOString(),
-              unread_count: (session as any).unread_count ? (session as any).unread_count + 1 : 1
+              // The session row above is read without unread_count, so this
+              // has always stored 1; kept as is to preserve behaviour.
+              unread_count: 1
             })
             .eq("id", session.id);
 
@@ -291,7 +299,7 @@ serve(async (req: Request) => {
 
           // Build list of users to exclude from notification
           const excludeUserIds: string[] = [];
-          prefs?.forEach((pref: any) => {
+          prefs?.forEach((pref) => {
             // Check first message only preference
             if (pref.notify_first_message_only && !isFirstMessage) {
               excludeUserIds.push(pref.user_id);

@@ -29,6 +29,23 @@ const detectCrisis = (text: string): boolean => {
   return CRISIS_PATTERNS.some((re) => re.test(text));
 };
 
+/** A knowledge document (or document chunk) returned by the similarity search. */
+interface KnowledgeMatch {
+  id?: string;
+  file_name?: string | null;
+  content?: string | null;
+  source_type?: string | null;
+  source_url?: string | null;
+  similarity?: number | null;
+}
+interface ChunkMatch extends KnowledgeMatch { chunk_index?: number | null }
+/** A CSV knowledge row returned by the similarity search. */
+interface CsvMatch {
+  file_name?: string | null;
+  content_text?: string | null;
+  row_data?: unknown;
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return handleCorsPreflightRequest(adminCorsHeaders);
@@ -106,8 +123,8 @@ serve(async (req) => {
     const crisis = detectCrisis(query);
 
     // RAG retrieval
-    let relevantDocs: any[] = [];
-    let relevantCsv: any[] = [];
+    let relevantDocs: KnowledgeMatch[] = [];
+    let relevantCsv: CsvMatch[] = [];
     try {
       const queryEmbedding = await generateEmbedding(
         sanitizedQuery,
@@ -137,7 +154,7 @@ serve(async (req) => {
         ]);
         if (!docRes.error && docRes.data) relevantDocs = docRes.data;
         if (!chunkRes.error && Array.isArray(chunkRes.data)) {
-          const chunkDocs = chunkRes.data.map((c: any) => ({
+          const chunkDocs = (chunkRes.data as ChunkMatch[]).map((c) => ({
             id: `chunk:${c.id}`,
             file_name: `${c.file_name}${typeof c.chunk_index === "number" ? ` §${c.chunk_index}` : ""}`,
             content: c.content,
@@ -146,7 +163,7 @@ serve(async (req) => {
             similarity: c.similarity,
           }));
           relevantDocs = [...relevantDocs, ...chunkDocs].sort(
-            (a: any, b: any) => (b.similarity || 0) - (a.similarity || 0),
+            (a, b) => (b.similarity || 0) - (a.similarity || 0),
           );
         }
         if (!csvRes.error && csvRes.data) relevantCsv = csvRes.data;
@@ -169,12 +186,12 @@ serve(async (req) => {
     const kbContext = kbBlocks.length ? kbBlocks.join("\n\n---\n\n") : "(no relevant knowledge base entries found)";
 
     const sources = topDocs
-      .filter((d: any) => d.source_url || d.file_name)
+      .filter((d) => d.source_url || d.file_name)
       .slice(0, 5)
-      .map((d: any) => ({ title: d.file_name || "Knowledge", url: d.source_url || null }));
+      .map((d) => ({ title: d.file_name || "Knowledge", url: d.source_url || null }));
 
     const transcript = messages
-      .map((m: any) => {
+      .map((m: { is_human_agent?: boolean | null; role: string; content: string }) => {
         const who = m.is_human_agent ? "Agent" : m.role === "user" ? "Visitor" : "AI Assistant";
         return `[${who}]: ${m.content}`;
       })

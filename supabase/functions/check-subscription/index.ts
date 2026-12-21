@@ -4,7 +4,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.2";
 import { adminCorsHeaders, handleCorsPreflightRequest, corsResponse, corsErrorResponse, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP } from "../_shared/cors.ts";
 import { requireAuth } from "../_shared/auth.ts";
 
-const logStep = (step: string, details?: any) => {
+const logStep = (step: string, details?: unknown) => {
   const detailsStr = details ? ` - ${JSON.stringify(details)}` : '';
   console.log(`[CHECK-SUBSCRIPTION] ${step}${detailsStr}`);
 };
@@ -32,10 +32,7 @@ serve(async (req) => {
   try {
     logStep("Function started");
 
-    const stripeKey = Deno.env.get("STRIPE_SECRET_KEY");
-    if (!stripeKey) throw new Error("STRIPE_SECRET_KEY is not set");
-    logStep("Stripe key verified");
-
+    // Authenticate first: an anonymous caller gets 401 whatever the server configuration is.
     const authResult = await requireAuth(req, {
       supabaseClient: supabaseClient,
       corsHeaders: adminCorsHeaders,
@@ -47,6 +44,10 @@ serve(async (req) => {
     if ('response' in authResult) {
       return authResult.response;
     }
+
+    const stripeKey = Deno.env.get("STRIPE_SECRET_KEY");
+    if (!stripeKey) throw new Error("STRIPE_SECRET_KEY is not set");
+    logStep("Stripe key verified");
 
     const user = authResult.user;
     if (!user?.email) throw new Error("User not authenticated or email not available");
@@ -99,16 +100,16 @@ serve(async (req) => {
 
       // Map price IDs to plan types
       const PRICE_TO_PLAN: Record<string, { plan: string, limit: number }> = {
-        'price_PRO_MONTHLY': { plan: 'pro', limit: 3 },  // PRO monthly €20
-        'price_PRO_ANNUAL': { plan: 'pro', limit: 3 },  // PRO annual €192/year (€16/mo)
-        'price_PLUS_MONTHLY': { plan: 'plus', limit: 5 }, // PLUS monthly €35
-        'price_PLUS_ANNUAL': { plan: 'plus', limit: 5 }, // PLUS annual €294/year (€24.50/mo)
+        'price_1SqYPxIzPLuAYVY4QmsD8Rvj': { plan: 'pro', limit: 3 },  // PRO monthly €20
+        'price_1SqYQnIzPLuAYVY4KuEzYkHA': { plan: 'pro', limit: 3 },  // PRO annual €192/year (€16/mo)
+        'price_1SqYQtIzPLuAYVY4IVOZ4zFz': { plan: 'plus', limit: 5 }, // PLUS monthly €35
+        'price_1SqYQvIzPLuAYVY4CKMq3I3x': { plan: 'plus', limit: 5 }, // PLUS annual €294/year (€24.50/mo)
         // Legacy price IDs for backwards compatibility
-        'price_PRO_MONTHLY_LEGACY': { plan: 'pro', limit: 3 },  // PRO monthly (old)
-        'price_PRO_ANNUAL_LEGACY': { plan: 'pro', limit: 3 },  // PRO annual (old)
-        'price_PLUS_MONTHLY_LEGACY': { plan: 'plus', limit: 5 }, // PLUS monthly (old)
-        'price_PLUS_ANNUAL_LEGACY': { plan: 'plus', limit: 5 }, // PLUS annual (old)
-        'price_PLUS_LEGACY': { plan: 'plus', limit: 5 }, // PLUS (legacy)
+        'price_1SJrZnIzPLuAYVY42HjiEdE2': { plan: 'pro', limit: 3 },  // PRO monthly (old)
+        'price_1SJrZyIzPLuAYVY4bsMXvpIa': { plan: 'pro', limit: 3 },  // PRO annual (old)
+        'price_1SJra9IzPLuAYVY4r2LUsHSe': { plan: 'plus', limit: 5 }, // PLUS monthly (old)
+        'price_1SJraMIzPLuAYVY4yuO4A2j4': { plan: 'plus', limit: 5 }, // PLUS annual (old)
+        'price_1SJjBGIzPLuAYVY4tJoJI8zj': { plan: 'plus', limit: 5 }, // PLUS (legacy)
       };
 
       const planInfo = PRICE_TO_PLAN[priceId] || { plan: 'pro', limit: 3 };

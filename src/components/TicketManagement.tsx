@@ -120,7 +120,7 @@ export const TicketManagement = ({ widgetId, conversationId, onTicketSelect, sel
 
   const fetchTickets = async () => {
     try {
-      const params: any = {};
+      const params: { conversationId?: string; widgetId?: string } = {};
       if (conversationId) params.conversationId = conversationId;
       if (widgetId) params.widgetId = widgetId;
 
@@ -321,7 +321,7 @@ export const TicketManagement = ({ widgetId, conversationId, onTicketSelect, sel
               <div className="flex gap-2">
                 <Select
                   value={ticket.status}
-                  onValueChange={(value) => updateTicket(ticket.id, { status: value as any })}
+                  onValueChange={(value) => updateTicket(ticket.id, { status: value as SupportTicket['status'] })}
                 >
                   <SelectTrigger className="w-[140px]">
                     <SelectValue />
@@ -336,7 +336,7 @@ export const TicketManagement = ({ widgetId, conversationId, onTicketSelect, sel
 
                 <Select
                   value={ticket.priority}
-                  onValueChange={(value) => updateTicket(ticket.id, { priority: value as any })}
+                  onValueChange={(value) => updateTicket(ticket.id, { priority: value as SupportTicket['priority'] })}
                 >
                   <SelectTrigger className="w-[120px]">
                     <SelectValue />

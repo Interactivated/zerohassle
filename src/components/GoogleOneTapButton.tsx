@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { getErrorMessage } from "@/lib/errors";
 import { useGoogleOneTap } from "@/hooks/useGoogleOneTap";
 import { Button } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
@@ -103,8 +104,8 @@ export const GoogleOneTapButton = ({
               },
             });
             if (error) throw error;
-          } catch (error: any) {
-            onError?.(error.message);
+          } catch (error) {
+            onError?.(getErrorMessage(error));
           }
         }}
       >

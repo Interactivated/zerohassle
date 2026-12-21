@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { uploadAttachment as uploadTicketFile } from "@/utils/attachmentUpload";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -231,26 +232,11 @@ export const TicketDetailView = ({ ticketId, onBack }: TicketDetailViewProps) =>
 
     setUploading(true);
     try {
-      const fileExt = attachment.name.split('.').pop();
-      const fileName = `ticket-${ticketId}/${Date.now()}.${fileExt}`;
-
-      const { data, error } = await supabase.storage
-        .from('chat-attachments')
-        .upload(fileName, attachment);
-
-      if (error) throw error;
-
-      // Generate signed URL instead of public URL for security
-      const { data: signedUrlData, error: signedUrlError } = await supabase.storage
-        .from('chat-attachments')
-        .createSignedUrl(fileName, 86400); // 24 hour expiry
-
-      if (signedUrlError || !signedUrlData?.signedUrl) {
-        throw new Error('Failed to generate attachment URL');
-      }
+      // The backend checks access to this ticket and the file, then stores it.
+      const uploaded = await uploadTicketFile(attachment, { ticketId }, (name, options) => supabase.functions.invoke(name, options), import.meta.env.VITE_SUPABASE_URL);
 
       return {
-        url: signedUrlData.signedUrl,
+        url: uploaded.signedUrl,
         name: attachment.name,
         type: attachment.type,
         size: attachment.size
@@ -605,7 +591,7 @@ export const TicketDetailView = ({ ticketId, onBack }: TicketDetailViewProps) =>
                   <label className="text-sm font-medium">Status</label>
                   <Select
                     value={ticket.status}
-                    onValueChange={(value) => updateTicket({ status: value as any })}
+                    onValueChange={(value) => updateTicket({ status: value as SupportTicket['status'] })}
                   >
                     <SelectTrigger>
                       <SelectValue />
@@ -623,7 +609,7 @@ export const TicketDetailView = ({ ticketId, onBack }: TicketDetailViewProps) =>
                   <label className="text-sm font-medium">Priority</label>
                   <Select
                     value={ticket.priority}
-                    onValueChange={(value) => updateTicket({ priority: value as any })}
+                    onValueChange={(value) => updateTicket({ priority: value as SupportTicket['priority'] })}
                   >
                     <SelectTrigger>
                       <SelectValue />

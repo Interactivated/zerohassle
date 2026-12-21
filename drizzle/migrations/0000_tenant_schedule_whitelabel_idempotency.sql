@@ -176,31 +176,32 @@ BEGIN
 END;
 $$;
 
-UPDATE public.widget_configurations SET lead_recipient_email = 'ops@example.com' WHERE lead_recipient_email IS NULL;
+-- Placeholder email: self-hosters should replace 'leads@example.com' with their own lead recipient address
+UPDATE public.widget_configurations SET lead_recipient_email = 'leads@example.com' WHERE lead_recipient_email IS NULL;
 
 UPDATE public.widget_configurations SET white_label = false
-  WHERE domain IN ('your-domain.example','your-app.lovable.app','your-app-landing.lovable.app','preview.example.lovable.app','default');
+  WHERE domain IN ('zerohassle.ai','zerohassle-ai.lovable.app','zero-hassle-landing.lovable.app','id-preview--954ec40e-3a7d-4866-9f98-21ccb71d20a5.lovable.app','default');
 
--- your-domain.example: white-labelled everywhere, provider disclosed only when explicitly asked.
-UPDATE public.widget_configurations SET white_label = true, brand_disclosure = 'on_request' WHERE domain = 'your-domain.example';
+-- zerohassle.dev: white-labelled everywhere, provider disclosed only when explicitly asked.
+UPDATE public.widget_configurations SET white_label = true, brand_disclosure = 'on_request' WHERE domain = 'zerohassle.dev';
 -- Every non-white-label tenant keeps today's behaviour; everything else stays 'hidden' (column default).
 UPDATE public.widget_configurations SET brand_disclosure = 'open' WHERE white_label = false AND brand_disclosure <> 'open';
 
 UPDATE public.widget_configurations SET
-  lead_recipient_email = 'shop@example-shop.test',
-  brand_name = 'Example Shop',
+  lead_recipient_email = 'shop@babashop.nl',
+  brand_name = 'Babashop',
   white_label = true,
   human_handoff_enabled = false,
   support_timezone = 'Europe/Amsterdam',
   support_schedule = '{"mon":[{"open":"13:00","close":"18:00"}],"tue":[{"open":"10:00","close":"18:00"}],"wed":[{"open":"10:00","close":"18:00"}],"thu":[{"open":"10:00","close":"18:00"}],"fri":[{"open":"10:00","close":"18:00"}],"sat":[{"open":"10:00","close":"17:00"}],"sun":[]}'::jsonb,
-  schedule_label = 'Shop and phone hours',
-  privacy_url = 'https://example-shop.test/voorwaarden',
-  terms_url = 'https://example-shop.test/voorwaarden',
-  email_from_name = 'Example Shop',
-  email_reply_to = 'shop@example-shop.test'
-WHERE id = '00000000-0000-4000-8000-000000000003';
+  schedule_label = 'Openingstijden winkel en telefoon (043-3253902)',
+  privacy_url = 'https://www.babashop.nl/voorwaarden',
+  terms_url = 'https://www.babashop.nl/voorwaarden',
+  email_from_name = 'Babashop',
+  email_reply_to = 'shop@babashop.nl'
+WHERE id = '53fcff50-ceaf-48d4-a5c7-772bcf1e6b95';
 
-UPDATE public.widget_configurations SET lead_recipient_email = 'admin@example-store.test' WHERE domain = 'staging.example-store.test';
-UPDATE public.widget_configurations SET lead_recipient_email = 'web@example-brand.test' WHERE domain = 'example-brand.test';
-UPDATE public.widget_configurations SET privacy_url = 'https://example.test/privacy-policy', brand_name = 'Interactivated'
-  WHERE domain LIKE 'preview.example.test%';
+UPDATE public.widget_configurations SET lead_recipient_email = 'admin@tabrizi.com' WHERE domain = 'magento.tab.dev-interactivated.me';
+UPDATE public.widget_configurations SET lead_recipient_email = 'web@phantazein.com' WHERE domain = 'phantazein.com';
+UPDATE public.widget_configurations SET privacy_url = 'https://interactivated.me/privacy-policy', brand_name = 'Interactivated'
+  WHERE domain LIKE 'interactivated-landing-play.lovable.app%';

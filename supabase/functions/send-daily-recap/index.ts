@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.0";
 import { Resend } from "https://esm.sh/resend@4.0.0";
 import { adminCorsHeaders, handleCorsPreflightRequest } from "../_shared/cors.ts";
 import { logEmailSuccess, logEmailFailure } from "../_shared/email-logger.ts";
+import { requireCronOrAdmin } from "../_shared/internal-auth.ts";
 
 const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
 
@@ -51,7 +52,11 @@ serve(async (req) => {
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
   const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   const supabase = createClient(supabaseUrl, supabaseServiceKey);
-  const supportDashboardUrl = "https://your-domain.example/support";
+  const supportDashboardUrl = "https://zerohassle.ai/support";
+
+  // Scheduled job that emails transcripts: only the cron secret (or an administrator) may run it.
+  const access = await requireCronOrAdmin(req, supabase, adminCorsHeaders);
+  if ("response" in access) return access.response;
 
   try {
     console.log("[send-daily-recap] Starting daily recap generation...");
@@ -204,7 +209,7 @@ serve(async (req) => {
 <body>
   <div class="container">
     <div class="header">
-      <img src="https://your-domain.example/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto; margin-bottom: 12px;" />
+      <img src="https://zerohassle.ai/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto; margin-bottom: 12px;" />
       <h1 style="margin: 0; font-size: 20px;">📊 Daily Conversation Recap</h1>
       <p style="margin: 8px 0 0; opacity: 0.9; font-size: 14px;">${widgetName}</p>
       <p style="margin: 5px 0 0; opacity: 0.7; font-size: 12px;">${new Date(yesterdayStart).toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
@@ -280,7 +285,7 @@ serve(async (req) => {
       // Send the email
       const emailSubject = `📊 Daily Recap: ${conversationSummaries.length} conversation${conversationSummaries.length !== 1 ? 's' : ''} - ${widgetName}`;
       const { data: emailData, error: emailError } = await resend.emails.send({
-        from: 'ZeroHassle AI <noreply@example.com>',
+        from: 'ZeroHassle AI <noreply@zerohassle.ai>',
         to: [widget.admin_email],
         subject: emailSubject,
         html: emailHtml,

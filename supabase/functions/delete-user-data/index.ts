@@ -1,11 +1,13 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { Resend } from 'https://esm.sh/resend@4.0.0';
 import { adminCorsHeaders, handleCorsPreflightRequest } from "../_shared/cors.ts";
+import { requireCronOrAdmin } from "../_shared/internal-auth.ts";
 import { buildDeletionScheduledEmailHtml, buildDeletionReminderEmailHtml } from "../_shared/email-templates.ts";
+import { table, type DbClient } from "../_shared/types.ts";
 
 // Helper to log notification attempts
 async function logNotification(
-  supabase: any,
+  supabase: DbClient,
   type: string,
   provider: string,
   success: boolean,
@@ -13,13 +15,13 @@ async function logNotification(
     recipientEmail?: string;
     subject?: string;
     body?: string;
-    providerResponse?: any;
+    providerResponse?: unknown;
     errorMessage?: string;
-    metadata?: any;
+    metadata?: unknown;
   }
 ) {
   try {
-    await supabase.from("notification_logs").insert({
+    await table(supabase, "notification_logs").insert({
       notification_type: type,
       provider: provider,
       success: success,
@@ -38,7 +40,7 @@ async function logNotification(
 // Send deletion scheduled email
 async function sendDeletionScheduledEmail(
   resend: Resend,
-  supabase: any,
+  supabase: DbClient,
   email: string,
   scheduledDate: Date
 ) {
@@ -53,7 +55,7 @@ async function sendDeletionScheduledEmail(
 
   try {
     const emailResponse = await resend.emails.send({
-      from: "ZeroHassle AI <noreply@example.com>",
+      from: "ZeroHassle AI <noreply@zerohassle.ai>",
       to: [email],
       subject: emailSubject,
       html: buildDeletionScheduledEmailHtml({ formattedDate }),
@@ -90,12 +92,15 @@ Deno.serve(async (req) => {
     const resendApiKey = Deno.env.get('RESEND_API_KEY');
     const resend = resendApiKey ? new Resend(resendApiKey) : null;
 
-    // Check for cron job trigger (no auth header for reminders)
     const authHeader = req.headers.get('authorization');
     
     // Handle cron job for 7-day reminder emails
     const body = await req.json().catch(() => ({}));
     if (body.action === 'send-reminders') {
+      // Scheduled job: only the cron secret (or an administrator) may run it.
+      const access = await requireCronOrAdmin(req, supabase, adminCorsHeaders);
+      if ('response' in access) return access.response;
+
       console.log("[delete-user-data] Running 7-day reminder check");
       
       const sevenDaysFromNow = new Date();
@@ -392,7 +397,7 @@ Deno.serve(async (req) => {
 // Send 7-day reminder email
 async function sendReminderEmail(
   resend: Resend,
-  supabase: any,
+  supabase: DbClient,
   email: string,
   scheduledDate: Date
 ) {
@@ -407,7 +412,7 @@ async function sendReminderEmail(
 
   try {
     const emailResponse = await resend.emails.send({
-      from: "ZeroHassle AI <noreply@example.com>",
+      from: "ZeroHassle AI <noreply@zerohassle.ai>",
       to: [email],
       subject: emailSubject,
       html: buildDeletionReminderEmailHtml({ formattedDate }),

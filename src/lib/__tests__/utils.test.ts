@@ -7,8 +7,10 @@ describe("cn (className utility)", () => {
   });
 
   it("should handle conditional classes", () => {
-    expect(cn("base", true && "active")).toBe("base active");
-    expect(cn("base", false && "active")).toBe("base");
+    const on = true;
+    const off = false;
+    expect(cn("base", on && "active")).toBe("base active");
+    expect(cn("base", off && "active")).toBe("base");
   });
 
   it("should handle undefined and null values", () => {

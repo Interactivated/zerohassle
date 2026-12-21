@@ -6,20 +6,22 @@ import {
   widgetCorsHeaders, 
   handleCorsPreflightRequest,
   enforceRateLimit,
+  enforceRateLimits,
   RATE_LIMIT_PRESETS,
   getClientIP
 } from "../_shared/cors.ts";
+import { isInternalServiceRequest } from "../_shared/internal-auth.ts";
+import { generateOTP } from "../_shared/otp.ts";
+import { table, type DbClient } from "../_shared/types.ts";
 
 const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
 
-function generateOTP(): string {
-  // Generate a 6-digit OTP
-  return Math.floor(100000 + Math.random() * 900000).toString();
-}
+/** At most this many codes per mailbox and widget in the window below. */
+const OTP_PER_EMAIL_LIMIT = { maxRequests: 5, windowSeconds: 600 };
 
 // Helper to log notification attempts
 async function logNotification(
-  supabase: any,
+  supabase: DbClient,
   type: string,
   provider: string,
   success: boolean,
@@ -28,13 +30,13 @@ async function logNotification(
     widgetId?: string;
     subject?: string;
     body?: string;
-    providerResponse?: any;
+    providerResponse?: unknown;
     errorMessage?: string;
-    metadata?: any;
+    metadata?: unknown;
   }
 ) {
   try {
-    await supabase.from("notification_logs").insert({
+    await table(supabase, "notification_logs").insert({
       notification_type: type,
       provider: provider,
       success: success,
@@ -56,16 +58,21 @@ serve(async (req) => {
     return handleCorsPreflightRequest(widgetCorsHeaders);
   }
 
-  // Rate limiting: STRICT preset (5 requests per minute) to prevent OTP spam
-  // Use IP + custom key to prevent abuse per email target
-  const clientIP = getClientIP(req);
-  const rateLimitResponse = enforceRateLimit(
-    req, 
-    RATE_LIMIT_PRESETS.STRICT, 
-    widgetCorsHeaders,
-    `otp-send:${clientIP}`
-  );
-  if (rateLimitResponse) return rateLimitResponse;
+  // Rate limiting: STRICT preset (5 requests per minute) per network address.
+  // The address comes from trusted proxy headers, never from a caller-supplied
+  // x-forwarded-for value. Calls from the chat function share one server
+  // address, so they are limited per mailbox only (below).
+  const isInternalCall = await isInternalServiceRequest(req);
+  if (!isInternalCall) {
+    const clientIP = getClientIP(req);
+    const rateLimitResponse = enforceRateLimit(
+      req, 
+      RATE_LIMIT_PRESETS.STRICT, 
+      widgetCorsHeaders,
+      `otp-send:${clientIP}`
+    );
+    if (rateLimitResponse) return rateLimitResponse;
+  }
 
   try {
     const { email, widgetId } = await req.json();
@@ -87,6 +94,13 @@ serve(async (req) => {
         { status: 400, headers: { ...widgetCorsHeaders, 'Content-Type': 'application/json' } }
       );
     }
+
+    // Per-mailbox bucket: cannot be bypassed by changing network headers.
+    const emailLimited = enforceRateLimits(
+      [{ key: `otp-send:email:${String(widgetId)}:${String(email).toLowerCase()}`, config: OTP_PER_EMAIL_LIMIT }],
+      widgetCorsHeaders,
+    );
+    if (emailLimited) return emailLimited;
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -148,14 +162,14 @@ serve(async (req) => {
     // Send OTP via email
     const __brand = await loadEmailBrand(supabase, widgetId);
     const { error: emailError } = await resend.emails.send({
-      from: __brand.from('Support <noreply@example.com>'),
+      from: __brand.from('Support <noreply@zerohassle.ai>'),
       ...(__brand.replyTo ? { replyTo: __brand.replyTo } : {}),
       to: [email],
       subject: emailSubject,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
           <div style="background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); padding: 24px; border-radius: 12px 12px 0 0; text-align: center;">
-            ${__brand.logoHtml('<img src="https://your-domain.example/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto; margin-bottom: 12px;" />')}
+            ${__brand.logoHtml('<img src="https://zerohassle.ai/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto; margin-bottom: 12px;" />')}
             <h1 style="margin: 0; color: #ffffff; font-size: 20px; font-weight: 700;">Ticket Access Verification</h1>
           </div>
           <div style="padding: 30px; border: 1px solid #e5e7eb; border-top: none; border-radius: 0 0 12px 12px;">

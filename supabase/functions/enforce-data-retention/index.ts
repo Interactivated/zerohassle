@@ -1,5 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { adminCorsHeaders, handleCorsPreflightRequest } from "../_shared/cors.ts";
+import { requireCronOrAdmin } from "../_shared/internal-auth.ts";
 
 // Retention periods in days based on plan type
 const RETENTION_DAYS: Record<string, number> = {
@@ -19,6 +20,10 @@ Deno.serve(async (req) => {
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
+
+    // Scheduled job that deletes data: only the cron secret (or an administrator) may run it.
+    const access = await requireCronOrAdmin(req, supabase, adminCorsHeaders);
+    if ('response' in access) return access.response;
 
     console.log('Starting data retention enforcement...');
 

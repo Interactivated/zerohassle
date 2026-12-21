@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { getErrorMessage } from "@/lib/errors";
 import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuthSession } from "@/hooks/useAuthSession";
@@ -225,8 +226,12 @@ const Auth = () => {
   }
 
   // Helper function to send welcome email (non-blocking)
-  const sendWelcomeEmail = async (userEmail: string, userName?: string) => {
+  // The backend only sends it to the signed-in account's own address, so it
+  // needs the new session; without one (email not confirmed yet) it is skipped.
+  const sendWelcomeEmail = async (userEmail: string, userName?: string, accessToken?: string | null) => {
     try {
+      const token = accessToken ?? (await supabase.auth.getSession()).data.session?.access_token;
+      if (!token) return;
       const response = await fetch(
         `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-welcome-email`,
         {
@@ -234,6 +239,7 @@ const Auth = () => {
           headers: {
             "Content-Type": "application/json",
             "apikey": import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+            "Authorization": `Bearer ${token}`,
           },
           body: JSON.stringify({ email: userEmail, name: userName }),
         }
@@ -299,7 +305,7 @@ const Auth = () => {
       }
 
       // Send welcome email (non-blocking - don't await)
-      sendWelcomeEmail(email);
+      sendWelcomeEmail(email, undefined, signUpData.session?.access_token);
 
       // Check if we should offer passkey setup (platform must support it)
       const platformSupported = await import("@/hooks/usePasskey").then(
@@ -317,8 +323,8 @@ const Auth = () => {
         title: "Account created",
         description: "Check your email to confirm, then log in.",
       });
-    } catch (error: any) {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
+    } catch (error) {
+      toast({ title: "Error", description: getErrorMessage(error), variant: "destructive" });
     } finally {
       setLoading(false);
     }
@@ -360,10 +366,10 @@ const Auth = () => {
         title: "Success",
         description: "Logged in successfully",
       });
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: "Error",
-        description: error.message,
+        description: getErrorMessage(error),
         variant: "destructive",
       });
     } finally {
@@ -426,10 +432,10 @@ const Auth = () => {
         title: "Password reset email sent",
         description: "Check your email for a link to reset your password.",
       });
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: "Error",
-        description: error.message,
+        description: getErrorMessage(error),
         variant: "destructive",
       });
     } finally {
@@ -458,10 +464,10 @@ const Auth = () => {
         title: "Verification email sent",
         description: "Check your email for the verification link.",
       });
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: "Error",
-        description: error.message,
+        description: getErrorMessage(error),
         variant: "destructive",
       });
     } finally {
@@ -476,7 +482,7 @@ const Auth = () => {
         <SEOHead
           title="Reset Password - ZeroHassle AI"
           description="Reset your ZeroHassle AI password. Enter your email to receive a secure password reset link."
-          canonicalUrl="https://your-domain.example/auth"
+          canonicalUrl="https://zerohassle.dev/auth"
           noIndex={true}
         />
         <div className="min-h-screen flex items-center justify-center bg-background p-4">
@@ -564,7 +570,7 @@ const Auth = () => {
         <SEOHead
           title="Sign Up - ZeroHassle AI"
           description="Create your free ZeroHassle AI account. Start building AI-powered customer support in minutes."
-          canonicalUrl="https://your-domain.example/auth?mode=register"
+          canonicalUrl="https://zerohassle.dev/auth?mode=register"
           noIndex={true}
         />
         {/* Passkey Setup Dialog */}
@@ -665,7 +671,14 @@ const Auth = () => {
                       htmlFor="terms"
                       className="text-sm leading-tight cursor-pointer"
                     >
-                      I agree to the terms of service and privacy policy for this service
+                      I agree to the{" "}
+                      <Link to="/terms" className="text-primary hover:underline" target="_blank">
+                        Terms of Service
+                      </Link>{" "}
+                      and{" "}
+                      <Link to="/privacy" className="text-primary hover:underline" target="_blank">
+                        Privacy Policy
+                      </Link>
                       <span className="text-destructive">*</span>
                     </label>
                   </div>
@@ -720,7 +733,7 @@ const Auth = () => {
       <SEOHead
         title="Sign In - ZeroHassle AI"
         description="Sign in to your ZeroHassle AI account. Access your AI-powered customer support dashboard."
-        canonicalUrl="https://your-domain.example/auth"
+        canonicalUrl="https://zerohassle.dev/auth"
         noIndex={true}
       />
       <div className="min-h-screen flex items-center justify-center bg-background p-4">

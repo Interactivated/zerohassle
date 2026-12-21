@@ -40,7 +40,7 @@ interface ChatConversation {
   human_requested_at: string | null;
   source_domain: string | null;
   widget_id: string | null;
-  widget_title?: string;
+  widget_title?: string | null;
   widget_domain?: string;
   message_count: number;
 }
@@ -50,7 +50,7 @@ interface ChatMessage {
   role: string;
   content: string;
   created_at: string;
-  is_human_agent: boolean;
+  is_human_agent: boolean | null;
 }
 
 export default function AdminChatLogs() {
@@ -145,7 +145,7 @@ export default function AdminChatLogs() {
       const conversationsWithDetails = await Promise.all(
         (convData || []).map(async (conv) => {
           // Get widget info if widget_id exists
-          let widgetInfo = null;
+          let widgetInfo: { widget_title: string | null; domain: string } | null = null;
           if (conv.widget_id) {
             const { data: widget } = await supabase
               .from('widget_configurations')

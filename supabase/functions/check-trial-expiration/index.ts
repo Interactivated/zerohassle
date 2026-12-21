@@ -1,9 +1,10 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
+import { errorMessage } from "../_shared/errors.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { Resend } from "https://esm.sh/resend@2.0.0";
 import { logEmailSuccess, logEmailFailure } from "../_shared/email-logger.ts";
 import { adminCorsHeaders, handleCorsPreflightRequest, corsResponse, corsErrorResponse, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP } from "../_shared/cors.ts";
-import { requireAdminAuth } from "../_shared/auth.ts";
+import { requireCronOrAdmin } from "../_shared/internal-auth.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -31,7 +32,7 @@ const emailWrapper = (headerBg: string, headerContent: string, bodyContent: stri
           <tr>
             <td style="background: ${headerBg}; padding: 32px 30px; text-align: center;">
               <div style="margin-bottom: 16px;">
-                <img src="https://your-domain.example/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto;" />
+                <img src="https://zerohassle.ai/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto;" />
               </div>
               ${headerContent}
             </td>
@@ -87,7 +88,7 @@ const generate7DayWarningEmail = (displayName: string) => {
     </p>
     
     <div style="text-align: center; margin: 30px 0;">
-      <a href="https://your-domain.example/widget?tab=subscription" style="display: inline-block; background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;">Explore Plans</a>
+      <a href="https://zerohassle.ai/widget?tab=subscription" style="display: inline-block; background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;">Explore Plans</a>
     </div>
     
     <p style="margin: 25px 0 0; color: #6b7280; font-size: 14px; line-height: 1.6; text-align: center;">
@@ -148,7 +149,7 @@ const generate3DayWarningEmail = (displayName: string) => {
     </div>
     
     <div style="text-align: center; margin: 30px 0;">
-      <a href="https://your-domain.example/widget?tab=subscription" style="display: inline-block; background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;">Choose Your Plan</a>
+      <a href="https://zerohassle.ai/widget?tab=subscription" style="display: inline-block; background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;">Choose Your Plan</a>
     </div>
     
     <p style="margin: 25px 0 0; color: #6b7280; font-size: 14px; line-height: 1.6; text-align: center;">
@@ -189,7 +190,7 @@ const generate1DayWarningEmail = (displayName: string) => {
     </p>
     
     <div style="text-align: center; margin: 30px 0;">
-      <a href="https://your-domain.example/widget?tab=subscription" style="display: inline-block; background: linear-gradient(135deg, #dc2626 0%, #ea580c 100%); color: #ffffff; text-decoration: none; padding: 16px 40px; border-radius: 8px; font-weight: 700; font-size: 18px; box-shadow: 0 4px 12px rgba(220, 38, 38, 0.3);">Upgrade Now — Keep Your Features</a>
+      <a href="https://zerohassle.ai/widget?tab=subscription" style="display: inline-block; background: linear-gradient(135deg, #dc2626 0%, #ea580c 100%); color: #ffffff; text-decoration: none; padding: 16px 40px; border-radius: 8px; font-weight: 700; font-size: 18px; box-shadow: 0 4px 12px rgba(220, 38, 38, 0.3);">Upgrade Now — Keep Your Features</a>
     </div>
     
     <p style="margin: 25px 0 0; color: #6b7280; font-size: 14px; line-height: 1.6; text-align: center;">
@@ -222,7 +223,7 @@ const generateExpiredEmail = (displayName: string) => `
           <tr>
             <td style="background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); padding: 32px 30px; text-align: center;">
               <div style="margin-bottom: 16px;">
-                <img src="https://your-domain.example/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto;" />
+                <img src="https://zerohassle.ai/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto;" />
               </div>
               <h1 style="margin: 0; color: #ffffff; font-size: 24px; font-weight: 700;">Your Trial Has Ended</h1>
             </td>
@@ -250,7 +251,7 @@ const generateExpiredEmail = (displayName: string) => `
               </p>
               
               <div style="text-align: center; margin: 30px 0;">
-                <a href="https://your-domain.example/widget?tab=subscription" style="display: inline-block; background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;">Upgrade to Pro</a>
+                <a href="https://zerohassle.ai/widget?tab=subscription" style="display: inline-block; background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;">Upgrade to Pro</a>
               </div>
             </td>
           </tr>
@@ -292,20 +293,12 @@ serve(async (req: Request) => {
       { auth: { persistSession: false } }
     );
 
-    const authResult = await requireAdminAuth(req, {
-      supabaseClient: supabaseAdmin,
-      corsHeaders: adminCorsHeaders,
-      logger: (message, context) => {
-        console.warn('[check-trial-expiration] Auth warning:', message, context);
-      },
-    });
-
-    if ('response' in authResult) {
-      return authResult.response;
+    // Scheduled job (CRON_SECRET), another function, or an administrator from the dashboard.
+    const gate = await requireCronOrAdmin(req, supabaseAdmin, adminCorsHeaders);
+    if ('response' in gate) {
+      return gate.response;
     }
-
-    const adminUser = authResult.user;
-    console.log('[check-trial-expiration] Admin authenticated:', adminUser.id);
+    console.log('[check-trial-expiration] Authorized via', gate.via);
 
     const now = new Date();
     // For 30-day trial: send warnings at 7 days, 3 days, and 1 day remaining
@@ -418,7 +411,7 @@ serve(async (req: Request) => {
             
             try {
               const emailResult = await resend.emails.send({
-                from: "ZeroHassle AI <noreply@example.com>",
+                from: "ZeroHassle AI <noreply@zerohassle.ai>",
                 to: [userEmail],
                 subject: emailSubject,
                 html: generateWarningEmail(displayName, daysLeft),
@@ -431,7 +424,7 @@ serve(async (req: Request) => {
                 `trial_warning_${daysLeft}day`,
                 userEmail,
                 emailSubject,
-                (emailResult as any)?.data?.id,
+                emailResult.data?.id,
                 { userId: subscription.user_id, metadata: { daysLeft } }
               );
 
@@ -443,7 +436,7 @@ serve(async (req: Request) => {
 
               console.log(`[check-trial-expiration] Sent ${daysLeft}-day warning email to ${userEmail}`);
               warningsSent++;
-            } catch (emailError: any) {
+            } catch (emailError) {
               // Log failed email delivery
               await logEmailFailure(
                 supabaseAdmin,
@@ -451,7 +444,7 @@ serve(async (req: Request) => {
                 `trial_warning_${daysLeft}day`,
                 userEmail,
                 emailSubject,
-                emailError?.message || String(emailError),
+                errorMessage(emailError) || String(emailError),
                 { userId: subscription.user_id, metadata: { daysLeft } }
               );
               console.error(`[check-trial-expiration] Failed to send warning email to ${userEmail}:`, emailError);
@@ -537,7 +530,7 @@ serve(async (req: Request) => {
         const expiredSubject = "Your ZeroHassle AI trial has ended";
         try {
           const expiredResult = await resend.emails.send({
-            from: "ZeroHassle AI <noreply@example.com>",
+            from: "ZeroHassle AI <noreply@zerohassle.ai>",
             to: [userEmail],
             subject: expiredSubject,
             html: generateExpiredEmail(displayName),
@@ -550,12 +543,12 @@ serve(async (req: Request) => {
             'trial_expired',
             userEmail,
             expiredSubject,
-            (expiredResult as any)?.data?.id,
+            expiredResult.data?.id,
             { userId: subscription.user_id }
           );
           
           console.log(`[check-trial-expiration] Sent trial expiration email`);
-        } catch (emailError: any) {
+        } catch (emailError) {
           // Log failed email delivery
           await logEmailFailure(
             supabaseAdmin,
@@ -563,10 +556,10 @@ serve(async (req: Request) => {
             'trial_expired',
             userEmail,
             expiredSubject,
-            emailError?.message || String(emailError),
+            errorMessage(emailError) || String(emailError),
             { }
           );
-          console.error(`[check-trial-expiration] Failed to send email:`, { error: emailError?.message || String(emailError) });
+          console.error(`[check-trial-expiration] Failed to send email:`, { error: errorMessage(emailError) || String(emailError) });
         }
 
         processed++;

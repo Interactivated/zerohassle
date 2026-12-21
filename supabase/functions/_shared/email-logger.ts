@@ -1,3 +1,4 @@
+import { table, type DbClient } from "./types.ts";
 /**
  * Shared email logging utility for tracking all automated email deliveries
  */
@@ -25,12 +26,11 @@ interface EmailLogEntry {
  * @returns Promise<void>
  */
 export async function logEmailDelivery(
-  supabaseClient: any,
+  supabaseClient: DbClient,
   entry: EmailLogEntry
 ): Promise<void> {
   try {
-    const { error } = await supabaseClient
-      .from('email_delivery_logs')
+    const { error } = await table(supabaseClient, 'email_delivery_logs')
       .insert({
         email_type: entry.email_type,
         recipient_email: entry.recipient_email,
@@ -59,7 +59,7 @@ export async function logEmailDelivery(
  * Helper to log a successful email send
  */
 export async function logEmailSuccess(
-  supabaseClient: any,
+  supabaseClient: DbClient,
   sourceFunction: string,
   emailType: string,
   recipientEmail: string,
@@ -88,7 +88,7 @@ export async function logEmailSuccess(
  * Helper to log a failed email send
  */
 export async function logEmailFailure(
-  supabaseClient: any,
+  supabaseClient: DbClient,
   sourceFunction: string,
   emailType: string,
   recipientEmail: string,

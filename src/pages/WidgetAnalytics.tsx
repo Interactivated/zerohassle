@@ -10,6 +10,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { format } from "date-fns";
 import { HallucinationMonitor } from "@/components/HallucinationMonitor";
 
+interface AnalyticsMessage {
+  conversation_id: string;
+  role: string;
+  created_at: string;
+  is_human_agent?: boolean | null;
+}
+
 interface AnalyticsData {
   conversationTrends: { date: string; count: number }[];
   totalConversations: number;
@@ -76,6 +83,7 @@ export default function WidgetAnalytics() {
   }, [widgetId]);
 
   const fetchAnalytics = async () => {
+    if (!widgetId) return;
     try {
       setLoading(true);
 
@@ -138,7 +146,7 @@ export default function WidgetAnalytics() {
     }
   };
 
-  const processConversationTrends = (conversations: any[]) => {
+  const processConversationTrends = (conversations: Array<{ created_at: string }>) => {
     const trendMap: { [key: string]: number } = {};
     
     conversations.forEach(conv => {
@@ -151,8 +159,8 @@ export default function WidgetAnalytics() {
       .slice(-30); // Last 30 days
   };
 
-  const calculateAvgResponseTime = (messages: any[]) => {
-    const conversationGroups: { [key: string]: any[] } = {};
+  const calculateAvgResponseTime = (messages: AnalyticsMessage[]) => {
+    const conversationGroups: { [key: string]: AnalyticsMessage[] } = {};
     messages.forEach(msg => {
       if (!conversationGroups[msg.conversation_id]) {
         conversationGroups[msg.conversation_id] = [];
@@ -176,7 +184,7 @@ export default function WidgetAnalytics() {
     return responseCount > 0 ? Math.round(totalResponseTime / responseCount / 1000) : 0; // in seconds
   };
 
-  const processMessagesByRole = (messages: any[]) => {
+  const processMessagesByRole = (messages: AnalyticsMessage[]) => {
     const roleCounts: { [key: string]: number } = {};
     messages.forEach(msg => {
       const role = msg.role === 'user' ? 'Visitor' : msg.is_human_agent ? 'Human Agent' : 'AI';

@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
+import { errorMessage } from "../_shared/errors.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.0";
 import { Resend } from "https://esm.sh/resend@4.0.0";
 import { 
@@ -9,6 +10,8 @@ import {
   getClientIP,
 } from "../_shared/cors.ts";
 import { sanitizePlainText } from "../_shared/validation.ts";
+import { table, type DbClient } from "../_shared/types.ts";
+import { contactEmail, defaultFrom } from "../_shared/email-defaults.ts";
 
 const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
 
@@ -31,7 +34,7 @@ const sanitizeText = (text: string, maxLength: number): string => {
 
 // Helper to log notification attempts
 async function logNotification(
-  supabase: any,
+  supabase: DbClient,
   type: string,
   provider: string,
   success: boolean,
@@ -39,13 +42,13 @@ async function logNotification(
     recipientEmail?: string;
     subject?: string;
     body?: string;
-    providerResponse?: any;
+    providerResponse?: unknown;
     errorMessage?: string;
-    metadata?: any;
+    metadata?: unknown;
   }
 ) {
   try {
-    await supabase.from("notification_logs").insert({
+    await table(supabase, "notification_logs").insert({
       notification_type: type,
       provider: provider,
       success: success,
@@ -110,10 +113,11 @@ const handler = async (req: Request): Promise<Response> => {
 
     const emailSubject = `New Contact Form Submission from ${safeName}`;
 
-    // Send notification to your business email
+    // Send notification to the configured contact address (CONTACT_RECIPIENT_EMAIL / CONTACT_EMAIL)
+    const contactRecipient = contactEmail();
     const emailResponse = await resend.emails.send({
-      from: "ZeroHassle Contact Form <ops@example.com>",
-      to: ["ops@example.com"],
+      from: defaultFrom("ZeroHassle Contact Form"),
+      to: [contactRecipient],
       replyTo: safeEmail,
       subject: emailSubject,
       text: `
@@ -129,7 +133,7 @@ ${safeMessage}
 
     // Log the notification attempt
     await logNotification(supabase, "email", "resend", !emailResponse.error, {
-      recipientEmail: "ops@example.com",
+      recipientEmail: contactRecipient,
       subject: emailSubject,
       body: safeMessage,
       providerResponse: emailResponse.error ? { error: emailResponse.error } : { id: emailResponse.data?.id },
@@ -146,10 +150,10 @@ ${safeMessage}
         ...widgetCorsHeaders,
       },
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error("Error in send-contact-email function:", error);
     return new Response(
-      JSON.stringify({ error: error.message }),
+      JSON.stringify({ error: errorMessage(error) }),
       {
         status: 500,
         headers: { "Content-Type": "application/json", ...widgetCorsHeaders },

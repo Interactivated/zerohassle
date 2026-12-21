@@ -8,7 +8,7 @@ function validateEmail(email: string): boolean {
   return emailRegex.test(email) && email.length <= 255;
 }
 
-function validateUserId(userId: any): boolean {
+function validateUserId(userId: unknown): userId is string {
   return typeof userId === 'string' && userId.length > 0;
 }
 

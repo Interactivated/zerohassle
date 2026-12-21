@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from "react";
+import { getErrorMessage } from "@/lib/errors";
 import { SupportScheduleEditor, type WeeklySchedule } from "@/components/widget/SupportScheduleEditor";
 import { useNavigate, useParams, Link, useSearchParams } from "react-router-dom";
 import { SEOHead } from "@/components/SEOHead";
@@ -303,7 +304,7 @@ export default function WidgetEdit() {
   useEffect(() => {
     console.log('[WidgetEdit] Setting up');
 
-    const withTimeout = (p: Promise<any>, ms = 8000) => 
+    const withTimeout = (p: PromiseLike<unknown>, ms = 8000) => 
       Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 
     const init = async () => {
@@ -374,6 +375,7 @@ export default function WidgetEdit() {
   };
 
   const fetchConfig = async () => {
+    if (!id) return;
     try {
       // SECURITY: never hydrate custom_ai_api_key into the browser state.
       // The column is revoked from authenticated/anon at the DB level, so we
@@ -503,7 +505,7 @@ export default function WidgetEdit() {
       console.error('Error creating user:', error);
       toast({
         title: "Error",
-        description: error.message || "Failed to create user",
+        description: getErrorMessage(error, "Failed to create user"),
         variant: "destructive",
       });
     } finally {
@@ -512,6 +514,7 @@ export default function WidgetEdit() {
   };
 
   const handleUnassignUser = async () => {
+    if (!id) return;
     if (!confirm('Are you sure you want to unassign the current administrator from this widget?')) return;
 
     try {
@@ -540,6 +543,7 @@ export default function WidgetEdit() {
   };
 
   const fetchCsvStats = async () => {
+    if (!id) return;
     try {
       // Use count query to avoid the default 1000-row limit
       const { count, error: countError } = await supabase
@@ -1317,9 +1321,9 @@ export default function WidgetEdit() {
         title: "Google Drive Synced",
         description: message,
       });
-    } catch (error: any) {
+    } catch (error) {
       console.error('[WidgetEdit] Google Drive sync error:', error);
-      const message = error?.message || 'Failed to sync Google Drive folder.';
+      const message = getErrorMessage(error, 'Failed to sync Google Drive folder.');
       setDriveSyncStatus({ type: 'error', message });
       toast({
         title: "Google Drive Sync Failed",
@@ -1377,9 +1381,9 @@ export default function WidgetEdit() {
       } else {
         throw new Error(data?.error || 'Unknown error');
       }
-    } catch (error: any) {
+    } catch (error) {
       console.error('[WidgetEdit] Website sync error:', error);
-      const message = error?.message || 'Failed to crawl website.';
+      const message = getErrorMessage(error, 'Failed to crawl website.');
       setWebsiteSyncStatus({ type: 'error', message });
       toast({
         title: "Website Sync Failed",
@@ -1479,9 +1483,9 @@ export default function WidgetEdit() {
       if (error) throw error;
       setWebsiteScrapedPages(prev => prev.filter(p => p.url !== url));
       toast({ title: "Page removed", description: "Scraped page and its embeddings have been deleted." });
-    } catch (err: any) {
+    } catch (err) {
       console.error('Error deleting scraped page:', err);
-      toast({ title: "Error", description: err.message || "Failed to remove page", variant: "destructive" });
+      toast({ title: "Error", description: getErrorMessage(err, "Failed to remove page"), variant: "destructive" });
     }
   };
 
@@ -1497,9 +1501,9 @@ export default function WidgetEdit() {
       if (error) throw error;
       setWebsiteScrapedPages([]);
       toast({ title: "All pages removed", description: "All scraped website pages have been deleted." });
-    } catch (err: any) {
+    } catch (err) {
       console.error('Error deleting all scraped pages:', err);
-      toast({ title: "Error", description: err.message || "Failed to remove pages", variant: "destructive" });
+      toast({ title: "Error", description: getErrorMessage(err, "Failed to remove pages"), variant: "destructive" });
     }
   };
 
@@ -1526,9 +1530,9 @@ export default function WidgetEdit() {
 
       setSyncedFiles(prev => prev.filter(f => f.id !== driveFileId));
       toast({ title: "File removed", description: `"${fileName}" and its embeddings have been deleted.` });
-    } catch (err: any) {
+    } catch (err) {
       console.error('Error deleting synced file:', err);
-      toast({ title: "Error", description: err.message || "Failed to remove file", variant: "destructive" });
+      toast({ title: "Error", description: getErrorMessage(err, "Failed to remove file"), variant: "destructive" });
     }
   };
 
@@ -1556,9 +1560,9 @@ export default function WidgetEdit() {
 
       setSyncedFiles([]);
       toast({ title: "All files removed", description: "All synced Google Drive files have been deleted." });
-    } catch (err: any) {
+    } catch (err) {
       console.error('Error deleting all synced files:', err);
-      toast({ title: "Error", description: err.message || "Failed to remove files", variant: "destructive" });
+      toast({ title: "Error", description: getErrorMessage(err, "Failed to remove files"), variant: "destructive" });
     }
   };
 
@@ -1573,9 +1577,9 @@ export default function WidgetEdit() {
       if (error) throw error;
       setCsvStats(null);
       toast({ title: "CSV data cleared", description: "All CSV knowledge data has been removed." });
-    } catch (err: any) {
+    } catch (err) {
       console.error('Error clearing CSV data:', err);
-      toast({ title: "Error", description: err.message || "Failed to clear CSV data", variant: "destructive" });
+      toast({ title: "Error", description: getErrorMessage(err, "Failed to clear CSV data"), variant: "destructive" });
     }
   };
 
@@ -3983,7 +3987,7 @@ export default function WidgetEdit() {
 
               {/* Support Team Section */}
               <Suspense fallback={<div className="flex items-center justify-center p-8"><Loader2 className="w-6 h-6 animate-spin" /></div>}>
-                <SupportAgentManager widgetId={id || ''} widgetDomain={config?.domain || config?.widget_title} />
+                <SupportAgentManager widgetId={id || ''} widgetDomain={config?.domain || config?.widget_title || undefined} />
               </Suspense>
 
               {/* Permissions Matrix Section */}
@@ -4006,7 +4010,7 @@ export default function WidgetEdit() {
                     Add this code snippet to your website's HTML, just before the closing <code className="bg-muted px-1 rounded">&lt;/body&gt;</code> tag:
                   </p>
                   <pre className="bg-muted p-4 rounded-lg overflow-x-auto text-sm">
-{`<script src="https://your-domain.example/chat-widget-loader.js" async></script>`}
+{`<script src="https://zerohassle.ai/chat-widget-loader.js" async></script>`}
                   </pre>
                 </CardContent>
               </Card>
@@ -4029,7 +4033,7 @@ export default function WidgetEdit() {
                         </p>
                         <pre className="bg-muted p-3 rounded text-xs overflow-x-auto">
 {`<!-- In footer.php before </body> -->
-<script src="https://your-domain.example/chat-widget-loader.js" async></script>`}
+<script src="https://zerohassle.ai/chat-widget-loader.js" async></script>`}
                         </pre>
                       </div>
                     </CollapsibleContent>
@@ -4048,7 +4052,7 @@ export default function WidgetEdit() {
                         <pre className="bg-muted p-3 rounded text-xs overflow-x-auto">
 {`useEffect(() => {
   const script = document.createElement('script');
-  script.src = 'https://your-domain.example/chat-widget-loader.js';
+  script.src = 'https://zerohassle.ai/chat-widget-loader.js';
   script.async = true;
   document.body.appendChild(script);
 }, []);`}
@@ -4069,7 +4073,7 @@ export default function WidgetEdit() {
                         </p>
                         <pre className="bg-muted p-3 rounded text-xs overflow-x-auto">
 {`<!-- In theme.liquid -->
-<script src="https://your-domain.example/chat-widget-loader.js" async></script>`}
+<script src="https://zerohassle.ai/chat-widget-loader.js" async></script>`}
                         </pre>
                       </div>
                     </CollapsibleContent>
@@ -4092,7 +4096,7 @@ export default function WidgetEdit() {
                               Go to <strong>Content → Blocks → Add New Block</strong>. Set the identifier to <code className="bg-muted px-1 rounded">zerohassle_chat_widget</code>, switch the editor to HTML/Source mode, and paste:
                             </p>
                             <pre className="bg-muted p-3 rounded text-xs overflow-x-auto">
-{`<script src="https://your-domain.example/chat-widget-loader.js" async></script>`}
+{`<script src="https://zerohassle.ai/chat-widget-loader.js" async></script>`}
                             </pre>
                           </div>
                           <div>

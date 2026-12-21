@@ -57,7 +57,7 @@ export function brandNameOf(c: BrandConfig | null | undefined): string {
 
 export function privacyUrlOf(c: BrandConfig | null | undefined): string | null {
   if (c?.privacy_url && /^https?:\/\//.test(c.privacy_url)) return c.privacy_url;
-  return isWhiteLabel(c) ? null : 'https://your-domain.example/privacy';
+  return isWhiteLabel(c) ? null : 'https://zerohassle.ai/privacy';
 }
 
 export function termsUrlOf(c: BrandConfig | null | undefined): string | null {
@@ -153,9 +153,9 @@ export const EMAIL_ARG: Record<string, string> = {
   send_email_summary: 'user_email', create_support_ticket: 'visitorEmail',
   request_human_support: 'user_email', schedule_callback: 'user_email',
 };
-export function fillEmailArg(name: string, args: Record<string, any>, knownEmail: string | null): Record<string, any> {
+export function fillEmailArg<T extends Record<string, unknown>>(name: string, args: T, knownEmail: string | null): T & Record<string, unknown> {
   const key = EMAIL_ARG[name];
-  if (key && knownEmail && (!args[key] || !String(args[key]).trim())) args[key] = knownEmail;
+  if (key && knownEmail && (!args[key] || !String(args[key]).trim())) (args as Record<string, unknown>)[key] = knownEmail;
   return args;
 }
 export function buildKnownEmailBlock(emails: string[], agentsOnline: boolean): string {
@@ -172,7 +172,7 @@ export function buildWhiteLabelBlock(c: BrandConfig | null | undefined, lastVisi
 BRAND RULES (HARD — NEVER BREAK):
 - You are the assistant of ${brandName}. Never mention the company, platform or vendor behind this chat software, or any of its products, policies, privacy statements or links. Speak only for ${brandName}.
 ${disclose
-  ? `- The visitor explicitly asked who provides or built this assistant. Only for this question you may answer that it is powered by ZeroHassle (https://your-domain.example). Do not mention it otherwise.`
+  ? `- The visitor explicitly asked who provides or built this assistant. Only for this question you may answer that it is powered by ZeroHassle (https://zerohassle.ai). Do not mention it otherwise.`
   : `- Never say you are powered by or built by anyone. If asked who made or provides this assistant, say you are ${brandName}'s own assistant and do not name any provider.`}
 - Refer only to ${brandName}'s own policies${urls.length ? ` (${urls.join(', ')})` : ''} when relevant.
 `;

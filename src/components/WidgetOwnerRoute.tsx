@@ -55,7 +55,7 @@ export function WidgetOwnerRoute({ children }: WidgetOwnerRouteProps) {
           { data: agentWidgets, error: agentError }
         ] = await Promise.all([
           // Check if user is an admin
-          supabase.rpc('has_role', { _user_id: user.id, _role: 'admin' as any }),
+          supabase.rpc('has_role', { _user_id: user.id, _role: 'admin' }),
           
           // Check if user owns any widgets
           supabase
@@ -107,7 +107,7 @@ export function WidgetOwnerRoute({ children }: WidgetOwnerRouteProps) {
         const hasWidgetAccess = Boolean(isAdmin) || hasOwnedWidgets || hasAssignedWidgets || isNewUser;
         
         // User is support-agent-only if they ONLY have agent access (no ownership/assignment/admin)
-        const isSupportAgentOnly = hasAgentWidgets && !Boolean(isAdmin) && !hasOwnedWidgets && !hasAssignedWidgets;
+        const isSupportAgentOnly = hasAgentWidgets && !isAdmin && !hasOwnedWidgets && !hasAssignedWidgets;
 
         console.log('[WidgetOwnerRoute] Access check:', {
           userId: user.id,

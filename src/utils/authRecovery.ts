@@ -84,7 +84,7 @@ export async function withAutoRecovery<T>(
 ): Promise<T> {
   try {
     return await operation();
-  } catch (error: any) {
+  } catch (error) {
     if (isAuthError(error) && canAttemptRecovery()) {
       console.log("[AuthRecovery] Operation failed with auth error, attempting recovery...");
       await attemptAutoRecovery();

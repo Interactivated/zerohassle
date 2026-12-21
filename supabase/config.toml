@@ -1,4 +1,4 @@
-project_id = "your-project-ref"
+project_id = "kjldzmqbwizgdfikmkdi"
 
 [functions.ai-chat]
 verify_jwt = true
@@ -84,10 +84,15 @@ verify_jwt = true
 verify_jwt = true
 [functions.export-user-data]
 verify_jwt = true
+# Scheduled functions authenticate in code: CRON_SECRET (x-cron-secret header)
+# or an administrator's session. verify_jwt is off because it would accept the
+# public anon key and adds nothing to that check.
 [functions.delete-user-data]
-verify_jwt = true
+verify_jwt = false
 [functions.enforce-data-retention]
-verify_jwt = true
+verify_jwt = false
+[functions.send-daily-recap]
+verify_jwt = false
 [functions.admin-test-actions]
 verify_jwt = true
 
@@ -118,6 +123,8 @@ verify_jwt = false
 [functions.refresh-gemini-caches]
 verify_jwt = false
 
+# Every scheduled call below must send the CRON_SECRET function secret as the
+# `x-cron-secret` header. See README.md ("Scheduled jobs and CRON_SECRET").
 [[cron.jobs]]
 name = "sync-google-drive-hourly"
 schedule = "0 * * * *"

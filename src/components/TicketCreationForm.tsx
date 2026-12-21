@@ -147,7 +147,7 @@ export const TicketCreationForm = ({
 
         <div className="space-y-2">
           <Label htmlFor="priority" className="text-gray-700">Priority</Label>
-          <Select value={priority} onValueChange={(value: any) => setPriority(value)}>
+          <Select value={priority} onValueChange={(value) => setPriority(value as typeof priority)}>
             <SelectTrigger className="bg-white border-gray-300 text-gray-900">
               <SelectValue placeholder="Select priority" />
             </SelectTrigger>

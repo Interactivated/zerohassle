@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { getErrorMessage } from "@/lib/errors";
 import { Button } from "@/components/ui/button";
 import { Trash2, XCircle, AlertTriangle, Clock } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -19,7 +20,7 @@ import {
 interface DeletionRequest {
   id: string;
   scheduled_deletion_at: string;
-  status: string;
+  status: string | null;
 }
 
 export const DeletionRequestSection = () => {
@@ -85,8 +86,8 @@ export const DeletionRequestSection = () => {
       });
       
       checkPendingDeletion();
-    } catch (error: any) {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
+    } catch (error) {
+      toast({ title: "Error", description: getErrorMessage(error), variant: "destructive" });
     } finally {
       setActionLoading(false);
     }
@@ -125,8 +126,8 @@ export const DeletionRequestSection = () => {
       });
       
       setPendingDeletion(null);
-    } catch (error: any) {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
+    } catch (error) {
+      toast({ title: "Error", description: getErrorMessage(error), variant: "destructive" });
     } finally {
       setActionLoading(false);
     }
@@ -167,8 +168,8 @@ export const DeletionRequestSection = () => {
       // Sign out and redirect
       await supabase.auth.signOut();
       window.location.href = '/';
-    } catch (error: any) {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
+    } catch (error) {
+      toast({ title: "Error", description: getErrorMessage(error), variant: "destructive" });
     } finally {
       setActionLoading(false);
     }

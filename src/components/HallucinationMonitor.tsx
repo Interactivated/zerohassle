@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from "react";
+import { getErrorMessage } from "@/lib/errors";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -117,8 +118,8 @@ export function HallucinationMonitor({ widgetId, totalConversations }: Hallucina
       if (error) throw error;
       toast.success(`Embedding backfill complete: ${data?.results?.csv?.embedded ?? 0} CSV rows + ${data?.results?.docs?.embedded ?? 0} docs embedded.${data?.fallbackEmbeddingCount > 0 ? ` (${data.fallbackEmbeddingCount} used system fallback)` : ''}`);
       await fetchStats();
-    } catch (err: any) {
-      toast.error(`Backfill failed: ${err?.message || 'Unknown error'}`);
+    } catch (err) {
+      toast.error(`Backfill failed: ${getErrorMessage(err, 'Unknown error')}`);
     } finally {
       setBackfilling(false);
     }

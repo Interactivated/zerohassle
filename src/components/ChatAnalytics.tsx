@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { getErrorMessage } from "@/lib/errors";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
@@ -91,7 +92,7 @@ export function ChatAnalytics({ selectedConversationIds, allConversations }: Cha
       console.error('Analysis error:', error);
       toast({
         title: "Analysis Failed",
-        description: error.message || "Failed to run analysis",
+        description: getErrorMessage(error, "Failed to run analysis"),
         variant: "destructive",
       });
     } finally {

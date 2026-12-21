@@ -17,8 +17,12 @@ export {
   createRateLimitHeaders,
   generateRateLimitKey,
   getClientIP,
+  getClaimedClientIP,
+  enforceRateLimits,
+  scaleRateLimit,
   RATE_LIMIT_PRESETS,
   type RateLimitConfig,
+  type RateLimitRule,
   type RateLimitResult,
 } from "./rate-limit.ts";
 

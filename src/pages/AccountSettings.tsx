@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { getErrorMessage } from "@/lib/errors";
 import { useNavigate, Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { SEOHead } from "@/components/SEOHead";
@@ -9,6 +10,7 @@ import {
   ArrowLeft, 
   Download, 
   Shield, 
+  FileText, 
   Bell, 
   Loader2,
   CheckCircle,
@@ -122,8 +124,8 @@ export default function AccountSettings() {
       URL.revokeObjectURL(url);
       
       toast({ title: "Success", description: "Your data has been downloaded" });
-    } catch (error: any) {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
+    } catch (error) {
+      toast({ title: "Error", description: getErrorMessage(error), variant: "destructive" });
     } finally {
       setExportLoading(false);
     }
@@ -164,8 +166,8 @@ export default function AccountSettings() {
       });
       
       fetchConsents();
-    } catch (error: any) {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
+    } catch (error) {
+      toast({ title: "Error", description: getErrorMessage(error), variant: "destructive" });
     } finally {
       setSavingConsent(false);
     }
@@ -347,6 +349,32 @@ export default function AccountSettings() {
                   ))}
                 </div>
               )}
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Legal Documents */}
+        <Card className="mb-6">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <FileText className="h-5 w-5 text-primary" />
+              Legal Documents
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="flex flex-col sm:flex-row gap-3">
+              <Link to="/privacy">
+                <Button variant="outline" className="w-full sm:w-auto gap-2">
+                  <FileText className="h-4 w-4" />
+                  Privacy Policy
+                </Button>
+              </Link>
+              <Link to="/terms">
+                <Button variant="outline" className="w-full sm:w-auto gap-2">
+                  <FileText className="h-4 w-4" />
+                  Terms of Service
+                </Button>
+              </Link>
             </div>
           </CardContent>
         </Card>

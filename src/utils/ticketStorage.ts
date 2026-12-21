@@ -10,8 +10,9 @@ import { getVisitorSessionId } from './visitorSession';
 const STORAGE_KEY_PREFIX = 'zh_tickets_';
 const EMAIL_KEY_PREFIX = 'zh_verified_email_';
 
-interface StoredTicketData {
-  tickets: any[];
+/** Tickets are kept in the browser exactly as the backend returned them. */
+interface StoredTicketData<T = unknown> {
+  tickets: T[];
   email: string;
   visitorSessionId: string;
   timestamp: number;
@@ -31,7 +32,7 @@ const getEmailKey = (widgetId: string): string => {
 /**
  * Stores tickets in localStorage for persistent access
  */
-export const storeTickets = (widgetId: string, tickets: any[], email: string): void => {
+export const storeTickets = (widgetId: string, tickets: unknown[], email: string): void => {
   if (typeof window === 'undefined' || !widgetId) return;
   
   try {
@@ -54,14 +55,14 @@ export const storeTickets = (widgetId: string, tickets: any[], email: string): v
 /**
  * Retrieves stored tickets from localStorage
  */
-export const getStoredTickets = (widgetId: string): StoredTicketData | null => {
+export const getStoredTickets = <T = unknown>(widgetId: string): StoredTicketData<T> | null => {
   if (typeof window === 'undefined' || !widgetId) return null;
   
   try {
     const stored = localStorage.getItem(getStorageKey(widgetId));
     if (!stored) return null;
     
-    const data: StoredTicketData = JSON.parse(stored);
+    const data: StoredTicketData<T> = JSON.parse(stored);
     
     // Verify the visitor session matches (same browser)
     const currentSessionId = getVisitorSessionId();
@@ -111,7 +112,7 @@ export const clearStoredTickets = (widgetId: string): void => {
 /**
  * Updates stored tickets (for realtime updates)
  */
-export const updateStoredTickets = (widgetId: string, tickets: any[]): void => {
+export const updateStoredTickets = (widgetId: string, tickets: unknown[]): void => {
   if (typeof window === 'undefined' || !widgetId) return;
   
   try {

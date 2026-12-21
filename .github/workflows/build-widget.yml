@@ -77,9 +77,10 @@ jobs:
     
     - name: Check for changes
       id: git-check
-      continue-on-error: true
       run: |
-        git diff --exit-code public/canary || echo "changed=true" >> $GITHUB_OUTPUT
+        if [ -n "$(git status --porcelain public/canary)" ]; then
+          echo "changed=true" >> $GITHUB_OUTPUT
+        fi
     
     - name: Commit and push build results
       if: steps.git-check.outputs.changed == 'true'

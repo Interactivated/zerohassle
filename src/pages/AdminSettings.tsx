@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from "react";
+import { getErrorMessage } from "@/lib/errors";
+import type { Json } from "@/integrations/supabase/types";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { SEOHead } from "@/components/SEOHead";
@@ -87,9 +89,9 @@ interface SimulatedEmail {
   id: string;
   recipient_email: string;
   subject: string;
-  body: string;
-  email_type: string;
-  metadata: any;
+  body: string | null;
+  email_type: string | null;
+  metadata: Json;
   created_at: string;
 }
 
@@ -144,7 +146,7 @@ export default function AdminSettings({ embedded = false }: { embedded?: boolean
         const value = data.value as unknown as TestModeSettings;
         setTestMode(value);
       }
-    } catch (error: any) {
+    } catch (error) {
       console.error("Error fetching settings:", error);
       toast({
         title: "Error",
@@ -170,7 +172,7 @@ export default function AdminSettings({ embedded = false }: { embedded?: boolean
         const value = data.value as unknown as AIModelConfig;
         setAiModelConfig(value);
       }
-    } catch (error: any) {
+    } catch (error) {
       console.error("Error fetching AI model config:", error);
     }
   };
@@ -216,11 +218,11 @@ export default function AdminSettings({ embedded = false }: { embedded?: boolean
         title: "Success",
         description: "AI model configuration saved",
       });
-    } catch (error: any) {
+    } catch (error) {
       console.error("Error saving AI model config:", error);
       toast({
         title: "Error",
-        description: error.message || "Failed to save AI model config",
+        description: getErrorMessage(error, "Failed to save AI model config"),
         variant: "destructive",
       });
     } finally {
@@ -239,7 +241,7 @@ export default function AdminSettings({ embedded = false }: { embedded?: boolean
 
       if (error) throw error;
       setSimulatedEmails(data || []);
-    } catch (error: any) {
+    } catch (error) {
       console.error("Error fetching simulated emails:", error);
     } finally {
       setLoadingEmails(false);
@@ -271,11 +273,11 @@ export default function AdminSettings({ embedded = false }: { embedded?: boolean
         title: "Success",
         description: "Test mode settings saved",
       });
-    } catch (error: any) {
+    } catch (error) {
       console.error("Error saving settings:", error);
       toast({
         title: "Error",
-        description: error.message || "Failed to save settings",
+        description: getErrorMessage(error, "Failed to save settings"),
         variant: "destructive",
       });
     } finally {
@@ -324,11 +326,11 @@ export default function AdminSettings({ embedded = false }: { embedded?: boolean
         description: `Trial reset for ${resetEmail}`,
       });
       setResetEmail("");
-    } catch (error: any) {
+    } catch (error) {
       console.error("Error resetting trial:", error);
       toast({
         title: "Error",
-        description: error.message || "Failed to reset trial",
+        description: getErrorMessage(error, "Failed to reset trial"),
         variant: "destructive",
       });
     } finally {
@@ -350,7 +352,7 @@ export default function AdminSettings({ embedded = false }: { embedded?: boolean
         title: "Success",
         description: "Simulated emails cleared",
       });
-    } catch (error: any) {
+    } catch (error) {
       console.error("Error clearing emails:", error);
       toast({
         title: "Error",
@@ -760,8 +762,8 @@ export default function AdminSettings({ embedded = false }: { embedded?: boolean
                           description: data?.message || `Test emails sent to ${testEmailAddress}` 
                         });
                         setTestEmailAddress("");
-                      } catch (e: any) {
-                        toast({ title: "Error", description: e.message, variant: "destructive" });
+                      } catch (e) {
+                        toast({ title: "Error", description: getErrorMessage(e), variant: "destructive" });
                       } finally {
                         setSendingTestEmails(false);
                       }

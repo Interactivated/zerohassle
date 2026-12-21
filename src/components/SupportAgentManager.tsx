@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { getErrorMessage } from "@/lib/errors";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -122,11 +123,11 @@ export const SupportAgentManager = ({ widgetId, widgetDomain }: SupportAgentMana
       setNewAgentName("");
       setNewAgentEmail("");
       fetchAgents();
-    } catch (error: any) {
+    } catch (error) {
       console.error('Error adding support agent:', error);
       toast({
         title: "Error",
-        description: error.message || "Failed to add support agent",
+        description: getErrorMessage(error, "Failed to add support agent"),
         variant: "destructive",
       });
     } finally {

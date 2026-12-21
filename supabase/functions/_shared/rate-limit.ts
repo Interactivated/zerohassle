@@ -78,29 +78,61 @@ export function generateRateLimitKey(
   return parts.filter(Boolean).join(':');
 }
 
+const IP_RE = /^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f:]{2,45})$/i;
+
+function asIp(value: string | null | undefined): string | null {
+  const v = (value ?? '').trim();
+  return v && v.length <= 45 && IP_RE.test(v) ? v : null;
+}
+
+function envValue(name: string): string {
+  try { return (Deno.env.get(name) ?? '').trim(); } catch { return ''; }
+}
+
 /**
- * Extract client IP from request headers
+ * Client IP as seen by trusted infrastructure.
+ *
+ * The left-most `x-forwarded-for` entry is whatever the caller typed, so it is
+ * never used here. Resolution order:
+ *  1. the header named in TRUSTED_IP_HEADER, when set (self-hosted setups),
+ *  2. `cf-connecting-ip` (set by the CDN in front of the functions; it
+ *     overwrites any value sent by the caller),
+ *  3. `x-real-ip`,
+ *  4. the `x-forwarded-for` entry added by the nearest trusted proxy:
+ *     counted from the right, TRUSTED_PROXY_HOPS (default 1) hops in.
  */
 export function getClientIP(req: Request): string {
-  // Check common proxy headers
+  const custom = envValue('TRUSTED_IP_HEADER').toLowerCase();
+  if (custom && custom !== 'x-forwarded-for') {
+    return asIp(req.headers.get(custom)) ?? 'unknown';
+  }
+
+  if (!custom) {
+    const cfIP = asIp(req.headers.get('cf-connecting-ip'));
+    if (cfIP) return cfIP;
+
+    const realIP = asIp(req.headers.get('x-real-ip'));
+    if (realIP) return realIP;
+  }
+
   const forwardedFor = req.headers.get('x-forwarded-for');
   if (forwardedFor) {
-    // Take the first IP in the chain (original client)
-    return forwardedFor.split(',')[0].trim();
+    const chain = forwardedFor.split(',').map((part) => part.trim()).filter(Boolean);
+    const hops = Math.max(1, Number.parseInt(envValue('TRUSTED_PROXY_HOPS') || '1', 10) || 1);
+    const candidate = asIp(chain[Math.max(0, chain.length - hops)]);
+    if (candidate) return candidate;
   }
-  
-  const realIP = req.headers.get('x-real-ip');
-  if (realIP) {
-    return realIP.trim();
-  }
-  
-  // CF-Connecting-IP for Cloudflare
-  const cfIP = req.headers.get('cf-connecting-ip');
-  if (cfIP) {
-    return cfIP.trim();
-  }
-  
+
   return 'unknown';
+}
+
+/**
+ * The address the caller claims to have (left-most `x-forwarded-for`).
+ * Spoofable: only ever use it as an additional bucket next to trusted keys.
+ */
+export function getClaimedClientIP(req: Request): string {
+  const first = (req.headers.get('x-forwarded-for') ?? '').split(',')[0];
+  return asIp(first) ?? getClientIP(req);
 }
 
 /**
@@ -228,4 +260,36 @@ export function enforceRateLimit(
   }
   
   return null;
+}
+
+export interface RateLimitRule {
+  /** Bucket key; rules with an empty key are skipped. */
+  key: string | null | undefined;
+  config: RateLimitConfig;
+}
+
+/**
+ * Enforce several independent buckets at once (for example "per target email"
+ * and "per network address"). The request is refused as soon as one bucket is
+ * full, so rotating a spoofable header does not help when another bucket is
+ * keyed on something the caller cannot change.
+ */
+export function enforceRateLimits(
+  rules: RateLimitRule[],
+  corsHeaders: Record<string, string>,
+): Response | null {
+  for (const rule of rules) {
+    if (!rule.key) continue;
+    const result = checkRateLimit(rule.key, rule.config);
+    if (!result.allowed) {
+      console.warn(`[rate-limit] Blocked ${rule.key.slice(0, 60)} - ${result.retryAfter}s remaining`);
+      return rateLimitResponse(result, corsHeaders);
+    }
+  }
+  return null;
+}
+
+/** Multiplies a preset for coarse per-network ceilings that sit above per-identity limits. */
+export function scaleRateLimit(config: RateLimitConfig, factor: number): RateLimitConfig {
+  return { ...config, maxRequests: Math.max(1, Math.round(config.maxRequests * factor)) };
 }

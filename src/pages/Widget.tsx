@@ -793,7 +793,7 @@ export default function Widget() {
         <WelcomeOnboarding
           onCreateWidget={handleOnboardingCreateWidget}
           isCreating={isCreatingWidget}
-          userName={userEmail}
+          userName={userEmail ?? undefined}
         />
       ) : filteredConfigs.length === 0 ? (
         <Card>
@@ -1137,7 +1137,7 @@ export default function Widget() {
               }}
               isCreating={false}
               isPreview={true}
-              userName={userEmail}
+              userName={userEmail ?? undefined}
               skipWelcome={false}
             />
           </DialogContent>

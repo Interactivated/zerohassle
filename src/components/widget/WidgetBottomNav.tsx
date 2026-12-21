@@ -45,7 +45,7 @@ export const WidgetBottomNav = ({
                   className="absolute -top-1 -right-1.5 min-w-[16px] h-4 rounded-full text-[10px] font-bold flex items-center justify-center text-white px-1"
                   style={{ backgroundColor: primaryColor }}
                 >
-                  {tab.badge > 99 ? '99+' : tab.badge}
+                  {(tab.badge ?? 0) > 99 ? '99+' : tab.badge}
                 </span>
               )}
             </div>

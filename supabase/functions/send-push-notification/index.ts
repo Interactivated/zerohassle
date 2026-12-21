@@ -3,6 +3,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import * as jose from "https://deno.land/x/jose@v4.14.4/index.ts";
 import { adminCorsHeaders, handleCorsPreflightRequest, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP } from "../_shared/cors.ts";
 import { sanitizePlainText } from "../_shared/validation.ts";
+import { requireAuth } from "../_shared/auth.ts";
+import { isInternalServiceRequest } from "../_shared/internal-auth.ts";
+import { verifyUserWidgetAccess } from "../_shared/security.ts";
+import { table, type DbClient } from "../_shared/types.ts";
 
 interface PushPayload {
   title: string;
@@ -248,7 +252,7 @@ async function sendWebPush(
     const jwt = await new jose.SignJWT({
       aud: audience,
       exp: Math.floor(Date.now() / 1000) + 12 * 3600,
-      sub: "mailto:support@example.com",
+      sub: "mailto:support@zerohassle.ai",
     })
       .setProtectedHeader({ alg: 'ES256', typ: 'JWT' })
       .sign(privateKey);
@@ -299,7 +303,7 @@ async function sendWebPush(
 
 // Helper to log notification attempts
 async function logNotification(
-  supabase: any,
+  supabase: DbClient,
   type: string,
   provider: string,
   success: boolean,
@@ -309,13 +313,13 @@ async function logNotification(
     widgetId?: string;
     subject?: string;
     body?: string;
-    providerResponse?: any;
+    providerResponse?: unknown;
     errorMessage?: string;
-    metadata?: any;
+    metadata?: unknown;
   }
 ) {
   try {
-    await supabase.from("notification_logs").insert({
+    await table(supabase, "notification_logs").insert({
       notification_type: type,
       provider: provider,
       success: success,
@@ -363,6 +367,37 @@ serve(async (req) => {
 
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
     const payload: PushPayload = await req.json();
+
+    // Who may send a push:
+    //  - another edge function (service role key or internal secret), or
+    //  - a signed-in user, only to themselves or to the team of a widget they belong to.
+    if (!(await isInternalServiceRequest(req))) {
+      const authResult = await requireAuth(req, { supabaseClient: supabase, corsHeaders: adminCorsHeaders });
+      if ("response" in authResult) return authResult.response;
+      const callerId = authResult.user.id;
+      const targets = Array.isArray(payload.targetUserIds) ? payload.targetUserIds : [];
+      const onlySelf = targets.length > 0 && targets.every((id) => id === callerId);
+      let allowed = onlySelf;
+      if (!allowed && typeof payload.widgetId === "string" && payload.widgetId) {
+        allowed = await verifyUserWidgetAccess(supabase, callerId, payload.widgetId);
+        if (allowed && targets.length > 0) {
+          // Explicit targets must be part of that widget's team.
+          const [{ data: agents }, { data: widgetRow }] = await Promise.all([
+            supabase.from("support_agents").select("user_id").eq("widget_id", payload.widgetId),
+            supabase.from("widget_configurations").select("owner_user_id").eq("id", payload.widgetId).maybeSingle(),
+          ]);
+          const team = new Set<string>((agents ?? []).map((a: { user_id: string }) => a.user_id));
+          if (widgetRow?.owner_user_id) team.add(widgetRow.owner_user_id);
+          allowed = targets.every((id) => team.has(id));
+        }
+      }
+      if (!allowed) {
+        return new Response(
+          JSON.stringify({ error: "Not allowed to notify these users" }),
+          { status: 403, headers: { ...adminCorsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+    }
 
     console.log("[send-push] Received request:", {
       title: payload.title,

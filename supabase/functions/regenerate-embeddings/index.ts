@@ -3,7 +3,9 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.74.0";
 import { adminCorsHeaders, handleCorsPreflightRequest } from "../_shared/cors.ts";
 import { generateEmbedding } from "../_shared/embeddings.ts";
 import { flattenRowToText } from "../_shared/chunking.ts";
-import { requireAdminAuth } from "../_shared/auth.ts";
+import { requireAuth } from "../_shared/auth.ts";
+import { isTrustedMachineRequest } from "../_shared/internal-auth.ts";
+import { verifyUserWidgetManageAccess } from "../_shared/security.ts";
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -15,25 +17,29 @@ serve(async (req) => {
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
-    // Auth: admin JWT or service-key header
-    const authHeader = req.headers.get("authorization") || "";
-    const token = authHeader.replace(/^Bearer\s+/i, "").trim();
-    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-    const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
-    
-    // Allow: service role key, anon key (infra), or no auth (verify_jwt=false in config)
-    const isServiceCall = !token || token === serviceKey || token === anonKey;
-    
-    if (!isServiceCall) {
-      const authResult = await requireAdminAuth(req, { supabaseClient: supabase });
+    // Auth: scheduled job (CRON_SECRET), another edge function (service role key),
+    // or a signed-in user who manages the widget. The anon key and missing
+    // tokens are rejected.
+    const isMachineCall = await isTrustedMachineRequest(req);
+    let callerUserId: string | null = null;
+    if (!isMachineCall) {
+      const authResult = await requireAuth(req, { supabaseClient: supabase });
       if ("response" in authResult) return authResult.response;
+      callerUserId = authResult.user.id;
     }
 
     const { widgetId, type = "all", skipCustomKey = false, maxRows = 500, continueProcessing = false } = await req.json();
 
-    if (!widgetId) {
+    if (!widgetId || typeof widgetId !== "string") {
       return new Response(JSON.stringify({ error: "widgetId is required" }), {
         status: 400,
+        headers: { ...adminCorsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    if (callerUserId && !(await verifyUserWidgetManageAccess(supabase, callerUserId, widgetId))) {
+      return new Response(JSON.stringify({ error: "You do not have access to this widget" }), {
+        status: 403,
         headers: { ...adminCorsHeaders, "Content-Type": "application/json" },
       });
     }

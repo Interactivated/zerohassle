@@ -3,7 +3,10 @@ import { Resend } from "https://esm.sh/resend@2.0.0";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.4";
 import { widgetCorsHeaders, handleCorsPreflightRequest, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP } from "../_shared/cors.ts";
 import { sanitizePlainText } from "../_shared/validation.ts";
-import { emailSenderFor, isWhiteLabel, brandNameOf } from "../_shared/tenantBranding.ts";
+import { authorizeConversationCaller } from "../_shared/conversation-access.ts";
+import { emailSenderFor, isWhiteLabel, brandNameOf, type BrandConfig } from "../_shared/tenantBranding.ts";
+import { errorMessage } from "../_shared/errors.ts";
+import { contactEmail as opsAlertEmail, defaultFrom, supportEmail } from "../_shared/email-defaults.ts";
 
 const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
 
@@ -52,6 +55,11 @@ const textToHtml = (text: string): string => {
 interface SendChatSummaryRequest {
   conversationId: string;
   userEmail?: string; // Optional - if not provided, only send to sales team
+}
+
+/** The widget settings used to brand and address the summary email. */
+interface SummaryWidgetConfig extends BrandConfig {
+  admin_email?: string | null;
 }
 
 const handler = async (req: Request): Promise<Response> => {
@@ -107,6 +115,18 @@ const handler = async (req: Request): Promise<Response> => {
     const supabaseKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, supabaseKey);
 
+    // The transcript is emailed out, so the caller must be the visitor who owns
+    // this conversation (signed session), someone on the widget's team, or
+    // another edge function.
+    const caller = await authorizeConversationCaller(req, supabase, String(conversationId));
+    if (!caller.allowed) {
+      console.warn('[send-chat-summary] Access denied');
+      return new Response(
+        JSON.stringify({ error: 'Unauthorized' }),
+        { status: 403, headers: { ...widgetCorsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
     // Fetch conversation to get source_domain
     console.log('[send-chat-summary] Fetching conversation...');
     const { data: conversation, error: convError } = await supabase
@@ -123,9 +143,9 @@ const handler = async (req: Request): Promise<Response> => {
 
     // Fetch widget configuration based on source_domain
     const CFG_COLS = 'ai_name, domain, admin_email, lead_recipient_email, white_label, brand_name, email_from_name, email_from_address, email_reply_to';
-    let widgetConfig: any = null;
-    if ((conversation as any)?.widget_id) {
-      const { data } = await supabase.from('widget_configurations').select(CFG_COLS).eq('id', (conversation as any).widget_id).maybeSingle();
+    let widgetConfig: SummaryWidgetConfig | null = null;
+    if (conversation?.widget_id) {
+      const { data } = await supabase.from('widget_configurations').select(CFG_COLS).eq('id', conversation.widget_id).maybeSingle();
       widgetConfig = data;
     }
     if (!widgetConfig) {
@@ -146,14 +166,14 @@ const handler = async (req: Request): Promise<Response> => {
 
     // Set defaults for missing values
     const aiName = config?.ai_name || 'ZeroHassle AI';
-    const adminEmail = config?.admin_email || 'ops@example.com';
-    const websiteDomain = conversation.source_domain || 'your-domain.example';
+    const adminEmail = config?.admin_email || supportEmail();
+    const websiteDomain = conversation.source_domain || 'zerohassle.dev';
     const whiteLabel = isWhiteLabel(config);
     const teamName = whiteLabel ? brandNameOf(config) : aiName.replace(' AI', '').trim();
-    // Tenant notification recipient ("sales team" copy). Falls back to the legacy recipient.
-    const leadRecipient: string = config?.lead_recipient_email || 'ops@example.com';
+    // Tenant notification recipient ("sales team" copy). Falls back to SUPPORT_EMAIL.
+    const leadRecipient: string = config?.lead_recipient_email || supportEmail();
     const contactEmail: string = whiteLabel ? (config?.email_reply_to || config?.lead_recipient_email || adminEmail) : adminEmail;
-    const visitorSender = emailSenderFor(config, `${teamName} <ops@example.com>`);
+    const visitorSender = emailSenderFor(config, defaultFrom(teamName));
 
     // Fetch all messages from the conversation
     console.log('[send-chat-summary] Fetching messages...');
@@ -174,8 +194,8 @@ const handler = async (req: Request): Promise<Response> => {
       console.warn('[send-chat-summary] Empty transcript detected, notifying admin');
       try {
         await resend.emails.send({
-          from: 'ZeroHassle System Alert <noreply@example.com>',
-          to: ['ops@example.com'],
+          from: 'ZeroHassle System Alert <noreply@zerohassle.ai>',
+          to: [opsAlertEmail()],
           subject: `⚠️ Empty Chat Transcript Alert - ${conversationId}`,
           html: `
             <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
@@ -227,7 +247,7 @@ const handler = async (req: Request): Promise<Response> => {
         html: `
           <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
             <div style="background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); padding: 24px; border-radius: 12px 12px 0 0; text-align: center;">
-              ${whiteLabel ? '' : '<img src="https://your-domain.example/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto; margin-bottom: 12px;" />'}
+              ${whiteLabel ? '' : '<img src="https://zerohassle.ai/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto; margin-bottom: 12px;" />'}
               <h1 style="margin: 0; color: #ffffff; font-size: 20px; font-weight: 700;">Thank you for chatting with ${whiteLabel ? teamName : 'us'}!</h1>
             </div>
             <div style="padding: 30px; border: 1px solid #e5e7eb; border-top: none; border-radius: 0 0 12px 12px;">
@@ -266,14 +286,14 @@ const handler = async (req: Request): Promise<Response> => {
 
     console.log('[send-chat-summary] Sending email to sales team');
     const salesEmailResponse = await resend.emails.send({
-      from: emailSenderFor(config, "ZeroHassle Chat Bot <ops@example.com>").from,
+      from: emailSenderFor(config, defaultFrom("ZeroHassle Chat Bot")).from,
       to: [leadRecipient],
       ...(userEmail ? { reply_to: userEmail } : {}),
       subject: userEmail ? `New Chat Lead: ${userEmail}` : 'New Chat Conversation (No Email Provided)',
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
           <div style="background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); padding: 24px; border-radius: 12px 12px 0 0; text-align: center;">
-            <img src="https://your-domain.example/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 120px; width: auto; margin-bottom: 12px;" />
+            <img src="https://zerohassle.ai/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 120px; width: auto; margin-bottom: 12px;" />
             <h1 style="margin: 0; color: #ffffff; font-size: 20px; font-weight: 700;">New Chat Conversation</h1>
           </div>
           <div style="padding: 30px; border: 1px solid #e5e7eb; border-top: none; border-radius: 0 0 12px 12px;">
@@ -317,12 +337,12 @@ const handler = async (req: Request): Promise<Response> => {
         ...widgetCorsHeaders,
       },
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error("[send-chat-summary] Error:", error);
     return new Response(
       JSON.stringify({ 
-        error: error.message || 'Failed to send chat summary',
-        details: error.toString()
+        error: errorMessage(error) || 'Failed to send chat summary',
+        details: String(error)
       }),
       {
         status: 500,

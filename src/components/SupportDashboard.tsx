@@ -33,7 +33,7 @@ interface SupportSession {
   joined_at: string | null;
   resolved_at: string | null;
   last_requested_at: string | null;
-  unread_count: number;
+  unread_count: number | null;
   user_email: string | null;
   widget_configurations: {
     id: string;
@@ -41,7 +41,7 @@ interface SupportSession {
     widget_title: string | null;
   } | null;
   chat_conversations: {
-    source_domain: string;
+    source_domain: string | null;
     created_at: string;
   } | null;
 }
@@ -344,14 +344,14 @@ export const SupportDashboard = () => {
         widgetIds.push(...ownedWidgets.map(w => w.id));
       }
       if (agentWidgets) {
-        agentWidgets.forEach((agent: any) => {
+        agentWidgets.forEach((agent) => {
           if (!widgetIds.includes(agent.widget_id)) {
             widgetIds.push(agent.widget_id);
           }
         });
       }
       if (assignedWidgets) {
-        assignedWidgets.forEach((assignment: any) => {
+        assignedWidgets.forEach((assignment) => {
           if (!widgetIds.includes(assignment.widget_id)) {
             widgetIds.push(assignment.widget_id);
           }
@@ -420,7 +420,7 @@ export const SupportDashboard = () => {
   };
 
   const getStatusBadge = (status: string) => {
-    const variants: Record<string, any> = {
+    const variants: Record<string, "destructive" | "default" | "secondary"> = {
       pending: "destructive",
       active: "default",
       resolved: "secondary",
@@ -657,10 +657,10 @@ export const SupportDashboard = () => {
                 key={session.id}
                 className={`m-3 cursor-pointer transition-colors hover:bg-accent group relative ${
                   selectedSession?.id === session.id ? "border-primary" : ""
-                } ${session.unread_count > 0 ? "border-l-4 border-l-orange-500" : ""}`}
+                } ${(session.unread_count ?? 0) > 0 ? "border-l-4 border-l-orange-500" : ""}`}
                 onClick={() => handleJoinSession(session)}
               >
-                {session.unread_count > 0 && (
+                {(session.unread_count ?? 0) > 0 && (
                   <div className="absolute top-2 right-2">
                     <Badge variant="secondary" className="bg-orange-500 text-white hover:bg-orange-600">
                       {session.unread_count} new
@@ -668,7 +668,7 @@ export const SupportDashboard = () => {
                   </div>
                 )}
                 <CardHeader className="pb-2">
-                  <div className={`flex justify-between items-start ${session.unread_count > 0 ? "pr-16" : ""}`}>
+                  <div className={`flex justify-between items-start ${(session.unread_count ?? 0) > 0 ? "pr-16" : ""}`}>
                     <div className="flex items-center gap-2">
                       <Badge variant="outline" className="font-mono text-[10px] px-1.5">
                         #{getShortId(session.conversation_id)}

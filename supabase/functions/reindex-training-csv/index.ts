@@ -7,11 +7,14 @@
  * This resolves the issue where large CSVs are truncated in the AI prompt but products
  * beyond the truncation point are unreachable via search.
  * 
- * Secured: requires admin auth or internal service secret.
+ * Secured: CRON_SECRET / internal service call, or a signed-in user who may manage the widget.
  */
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.74.0";
 import { adminCorsHeaders, handleCorsPreflightRequest, corsResponse, corsErrorResponse } from "../_shared/cors.ts";
+import { requireAuth } from "../_shared/auth.ts";
+import { isTrustedMachineRequest } from "../_shared/internal-auth.ts";
+import { verifyUserWidgetManageAccess } from "../_shared/security.ts";
 
 // Flatten a row object into searchable text
 function flattenRowToText(row: Record<string, string>): string {
@@ -32,30 +35,25 @@ serve(async (req) => {
   }
 
   try {
-    // Validate internal service secret or admin token
-    const authHeader = req.headers.get('Authorization') || '';
-    const serviceSecret = Deno.env.get('INTERNAL_SERVICE_SECRET');
-    
-    if (serviceSecret && authHeader !== `Bearer ${serviceSecret}`) {
-      // Allow service role key as well
-      const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-      if (!authHeader.includes(supabaseServiceKey.substring(0, 20))) {
-        // Try admin check via JWT
-        // For simplicity, accept if Authorization header is present (admin endpoint)
-        if (!authHeader.startsWith('Bearer ')) {
-          return corsErrorResponse('Unauthorized', 401, adminCorsHeaders);
-        }
-      }
-    }
-
-    const { widgetId } = await req.json();
-    if (!widgetId) {
+    const { widgetId } = await req.json().catch(() => ({}));
+    if (!widgetId || typeof widgetId !== 'string') {
       return corsErrorResponse('Missing widgetId', 400, adminCorsHeaders);
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
+
+    // Callers: a scheduled job or another function (shared secret, constant
+    // time), or a signed-in user who may manage this widget. A bearer token
+    // alone proves nothing: the public anon key is a valid one.
+    if (!(await isTrustedMachineRequest(req))) {
+      const auth = await requireAuth(req, { supabaseClient: supabase, corsHeaders: adminCorsHeaders });
+      if ('response' in auth) return auth.response;
+      if (!(await verifyUserWidgetManageAccess(supabase, auth.user.id, widgetId))) {
+        return corsErrorResponse('Forbidden', 403, adminCorsHeaders);
+      }
+    }
 
     // Fetch widget training data
     const { data: widget, error: widgetError } = await supabase

@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { getErrorMessage } from "@/lib/errors";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -96,10 +97,10 @@ export function PasskeyManagement() {
         title: "Passkey Removed",
         description: "The passkey has been deleted from your account.",
       });
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: "Error",
-        description: error.message || "Failed to delete passkey",
+        description: getErrorMessage(error, "Failed to delete passkey"),
         variant: "destructive",
       });
     } finally {

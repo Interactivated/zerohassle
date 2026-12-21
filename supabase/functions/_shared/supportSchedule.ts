@@ -40,8 +40,9 @@ function cleanSchedule(s: unknown): Schedule | null {
   for (const d of DAY_KEYS) {
     const slots = (s as Record<string, unknown>)[d];
     const valid = Array.isArray(slots)
-      ? slots.filter((x: any) => x && TIME_RE.test(x.open) && TIME_RE.test(x.close) && toMin(x.close) > toMin(x.open))
-          .map((x: any) => ({ open: x.open, close: x.close }))
+      ? (slots as Array<{ open: string; close: string } | null | undefined>)
+          .filter((x): x is { open: string; close: string } => Boolean(x && TIME_RE.test(x.open) && TIME_RE.test(x.close) && toMin(x.close) > toMin(x.open)))
+          .map((x) => ({ open: x.open, close: x.close }))
       : [];
     out[d] = valid;
     if (valid.length) any = true;

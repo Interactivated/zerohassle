@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { getSupabaseClient, invokeWithSession } from "@/utils/widgetSupabaseClient";
+import { getSupabaseClient, getSupabaseUrl, invokeWithSession } from "@/utils/widgetSupabaseClient";
 import { supabase as mainSupabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -9,6 +9,16 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ArrowLeft, Clock, CheckCircle, XCircle, AlertCircle, Send, Mail, User, Headphones, Paperclip, X, FileText, Image, File } from "lucide-react";
 import { format } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
+import { uploadAttachment as uploadTicketFile, type InvokeFunction } from "@/utils/attachmentUpload";
+
+/**
+ * Backend calls for this ticket go out as whoever is looking at it: a
+ * signed-in team member (their account) or the visitor (signed chat session).
+ */
+const invokeAsCurrentCaller: InvokeFunction = async (name, options) => {
+  const { data: { user } } = await mainSupabase.auth.getUser();
+  return user ? mainSupabase.functions.invoke(name, options) : invokeWithSession(name, options);
+};
 
 interface SupportTicket {
   id: string;
@@ -195,31 +205,13 @@ export const TicketDetailWidget = ({ ticketId, onBack }: TicketDetailWidgetProps
   const uploadAttachment = async (): Promise<{ url: string; name: string; type: string; size: number } | null> => {
     if (!attachment) return null;
 
-    const supabase = getSupabaseClient();
-    if (!supabase) return null;
-
     setUploading(true);
     try {
-      const fileExt = attachment.name.split('.').pop();
-      const fileName = `ticket-${ticketId}/${Date.now()}.${fileExt}`;
-
-      const { data, error } = await supabase.storage
-        .from('chat-attachments')
-        .upload(fileName, attachment);
-
-      if (error) throw error;
-
-      // Generate signed URL instead of public URL for security
-      const { data: signedUrlData, error: signedUrlError } = await supabase.storage
-        .from('chat-attachments')
-        .createSignedUrl(fileName, 86400); // 24 hour expiry
-      
-      if (signedUrlError || !signedUrlData?.signedUrl) {
-        throw new Error('Failed to generate attachment URL');
-      }
+      // The backend checks access to this ticket and the file, then stores it.
+      const uploaded = await uploadTicketFile(attachment, { ticketId }, invokeAsCurrentCaller, getSupabaseUrl());
 
       return {
-        url: signedUrlData.signedUrl,
+        url: uploaded.signedUrl,
         name: attachment.name,
         type: attachment.type,
         size: attachment.size
@@ -228,7 +220,7 @@ export const TicketDetailWidget = ({ ticketId, onBack }: TicketDetailWidgetProps
       console.error('Error uploading attachment:', error);
       toast({
         title: "Upload failed",
-        description: "Failed to upload attachment",
+        description: error instanceof Error ? error.message : "Failed to upload attachment",
         variant: "destructive"
       });
       return null;
@@ -262,7 +254,7 @@ export const TicketDetailWidget = ({ ticketId, onBack }: TicketDetailWidgetProps
         }
       }
 
-      const { error } = await supabase.functions.invoke('send-ticket-message', {
+      const { error } = await invokeAsCurrentCaller('send-ticket-message', {
         body: { 
           ticketId: ticket.id,
           message: message.trim() || (attachment ? `Sent an attachment: ${attachment.name}` : ''),

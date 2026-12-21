@@ -1,10 +1,15 @@
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
+import { errorMessage } from "../_shared/errors.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.0";
 import { Resend } from "https://esm.sh/resend@4.0.0";
 import { adminCorsHeaders, handleCorsPreflightRequest, enforceRateLimit, RATE_LIMIT_PRESETS, getClientIP, corsResponse, corsErrorResponse } from "../_shared/cors.ts";
 import { logEmailSuccess, logEmailFailure } from "../_shared/email-logger.ts";
 import { sanitizePlainText } from "../_shared/validation.ts";
 import { requireAuth } from "../_shared/auth.ts";
+import { table, type DbClient } from "../_shared/types.ts";
+import { isInternalServiceRequest } from "../_shared/internal-auth.ts";
+import { isPlatformAdmin } from "../_shared/security.ts";
+import { resolveWelcomeRecipient } from "./recipient.ts";
 
 const resend = new Resend(Deno.env.get("RESEND_API_KEY"));
 
@@ -15,7 +20,7 @@ interface WelcomeEmailRequest {
 
 // Helper to log notification attempts
 async function logNotification(
-  supabase: any,
+  supabase: DbClient,
   type: string,
   provider: string,
   success: boolean,
@@ -23,13 +28,13 @@ async function logNotification(
     recipientEmail?: string;
     subject?: string;
     body?: string;
-    providerResponse?: any;
+    providerResponse?: unknown;
     errorMessage?: string;
-    metadata?: any;
+    metadata?: unknown;
   }
 ) {
   try {
-    await supabase.from("notification_logs").insert({
+    await table(supabase, "notification_logs").insert({
       notification_type: type,
       provider: provider,
       success: success,
@@ -63,29 +68,38 @@ const handler = async (req: Request): Promise<Response> => {
   const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
-  // Require authentication for welcome email sending
-  const authResult = await requireAuth(req, {
-    supabaseClient: supabase,
-    corsHeaders: adminCorsHeaders,
-    logger: (message, context) => {
-      console.warn('[send-welcome-email] Auth warning:', message, context);
-    },
-  });
+  // Caller: another edge function (any recipient), or a signed-in user
+  // (own address only, unless they are a platform administrator).
+  let userId: string | null = null;
+  let userEmail: string | null = null;
+  let privileged = await isInternalServiceRequest(req);
+  if (!privileged) {
+    const authResult = await requireAuth(req, {
+      supabaseClient: supabase,
+      corsHeaders: adminCorsHeaders,
+      logger: (message, context) => {
+        console.warn('[send-welcome-email] Auth warning:', message, context);
+      },
+    });
 
-  if ('response' in authResult) {
-    return authResult.response;
+    if ('response' in authResult) {
+      return authResult.response;
+    }
+    userId = authResult.user.id;
+    userEmail = authResult.user.email ?? null;
+    privileged = await isPlatformAdmin(supabase, userId);
+    console.log('[send-welcome-email] Authenticated user (redacted)');
   }
 
-  const user = authResult.user;
-  console.log('[send-welcome-email] Authenticated user (redacted)');
-
   try {
-    const { email, name }: WelcomeEmailRequest = await req.json();
+    const { email: requestedEmail, name }: Partial<WelcomeEmailRequest> = await req.json();
 
-    if (!email) {
-      console.error("[send-welcome-email] Missing email address");
-      return corsErrorResponse("Email address is required", 400, adminCorsHeaders);
+    const recipient = resolveWelcomeRecipient({ requested: requestedEmail, userEmail, privileged });
+    if (!recipient.ok) {
+      console.warn("[send-welcome-email] Recipient refused:", recipient.error);
+      return corsErrorResponse(recipient.error, recipient.status, adminCorsHeaders);
     }
+    const email = recipient.email;
 
     console.log(`[send-welcome-email] Sending welcome email (redacted)`);
 
@@ -95,7 +109,7 @@ const handler = async (req: Request): Promise<Response> => {
     const emailSubject = "Welcome to ZeroHassle AI! 🎉";
 
     const emailResponse = await resend.emails.send({
-      from: "ZeroHassle AI <noreply@example.com>",
+      from: "ZeroHassle AI <noreply@zerohassle.ai>",
       to: [email],
       subject: emailSubject,
       html: `
@@ -116,7 +130,7 @@ const handler = async (req: Request): Promise<Response> => {
             <td style="background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); padding: 32px 30px; text-align: center;">
               <!-- Logo -->
               <div style="margin-bottom: 16px;">
-                <img src="https://your-domain.example/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto;" />
+                <img src="https://zerohassle.ai/images/zerohassle-logo-light.png" alt="ZeroHassle AI" style="height: 240px; width: auto;" />
               </div>
               <h1 style="margin: 0; color: #ffffff; font-size: 24px; font-weight: 700;">Welcome to ZeroHassle AI!</h1>
               <p style="margin: 8px 0 0; color: rgba(255, 255, 255, 0.9); font-size: 14px;">Your account has been created successfully</p>
@@ -164,7 +178,7 @@ const handler = async (req: Request): Promise<Response> => {
               
               <!-- CTA Button -->
               <div style="text-align: center; margin: 30px 0;">
-                <a href="https://your-domain.example/widget" style="display: inline-block; background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;">Go to Dashboard</a>
+                <a href="https://zerohassle.ai/widget" style="display: inline-block; background: linear-gradient(135deg, #1E3A8A 0%, #22C55E 100%); color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 8px; font-weight: 600; font-size: 16px;">Go to Dashboard</a>
               </div>
               
               <p style="margin: 25px 0 0; color: #6b7280; font-size: 14px; line-height: 1.6;">
@@ -230,10 +244,10 @@ const handler = async (req: Request): Promise<Response> => {
       status: 200,
       headers: { "Content-Type": "application/json", ...adminCorsHeaders },
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error("[send-welcome-email] Error sending welcome email:", error);
     return new Response(
-      JSON.stringify({ error: error.message }),
+      JSON.stringify({ error: errorMessage(error) }),
       {
         status: 500,
         headers: { "Content-Type": "application/json", ...adminCorsHeaders },
