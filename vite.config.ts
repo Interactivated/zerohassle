@@ -3,6 +3,10 @@ import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import { componentTagger } from "lovable-tagger";
 
+// Browser floor kept at the Vite 5 default ("modules") so the Vite 7 upgrade
+// does not drop older browsers on customer sites that embed the widget.
+const BUILD_TARGET = ["es2020", "edge88", "firefox78", "chrome87", "safari14"];
+
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
   // Check if we're building the widget
@@ -32,6 +36,7 @@ export default defineConfig(({ mode }) => {
       // site assets (favicons, sw.js, og-image, etc.) next to the widget bundle.
       publicDir: false,
       build: {
+        target: BUILD_TARGET,
         outDir,
         emptyOutDir: !isCanary, // canary keeps previous versioned bundles; live unchanged
         lib: {
@@ -59,6 +64,9 @@ export default defineConfig(({ mode }) => {
       port: 8080,
     },
     plugins: [react(), mode === "development" && componentTagger()].filter(Boolean),
+    build: {
+      target: BUILD_TARGET,
+    },
     resolve: {
       alias: {
         "@": path.resolve(__dirname, "./src"),

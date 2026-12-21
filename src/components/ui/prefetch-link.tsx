@@ -2,7 +2,7 @@ import { forwardRef, useCallback } from "react";
 import { Link, LinkProps } from "react-router-dom";
 import { prefetchRoute } from "@/hooks/usePrefetch";
 
-export interface PrefetchLinkProps extends LinkProps {
+export interface PrefetchLinkProps extends Omit<LinkProps, "prefetch"> {
   /**
    * Whether to prefetch on hover (default: true)
    */

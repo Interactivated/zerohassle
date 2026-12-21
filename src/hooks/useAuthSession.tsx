@@ -156,7 +156,7 @@ export function AuthSessionProvider({ children }: AuthSessionProviderProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [isInitialized, setIsInitialized] = useState(false);
   const [error, setError] = useState<Error | null>(null);
-  const refreshIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const refreshIntervalRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const refreshSession = useCallback(async (): Promise<Session | null> => {
     clearSessionCache();

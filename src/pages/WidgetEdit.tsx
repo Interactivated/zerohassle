@@ -223,7 +223,7 @@ export default function WidgetEdit() {
   const isMobile = useIsMobile();
   const { theme, setTheme } = useTheme();
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
-  const autoSaveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const autoSaveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isInitialLoadRef = useRef(true);
   const originalConfigRef = useRef<WidgetConfig | null>(null);
   const [driveSyncing, setDriveSyncing] = useState(false);

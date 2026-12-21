@@ -20,5 +20,6 @@
 ## Code quality gates
 - `tsconfig.app.json` is strict and `eslint .` must report 0 errors; CI (`ci-tests.yml`) fails on typecheck, lint, vitest, build or Deno test failures. Why: public open-source repo.
 - No real mailbox in code: fallback sender/recipients come from `_shared/email-defaults.ts` (`DEFAULT_FROM_EMAIL`, `SUPPORT_EMAIL`, `CONTACT_EMAIL`), with `example.com` placeholders. Why: public open-source repo.
+- Dependency changes update both `bun.lock` (CI tests) and `package-lock.json` (widget build workflow); no `bun.lockb`. `vite.config.ts` pins `BUILD_TARGET` to the old Vite 5 browser floor. Why: Dependabot scans every lockfile, and embedded widgets must keep working in older browsers.
 - No `any`: the only allowed aliases are `Dynamic` (`ai-chat/types.ts`) and `InvokeData` (`src/utils/widgetSupabaseClient.ts`). Shared edge helpers take `DbClient` + `table()`/`rpc()` from `_shared/types.ts`. Why: functions pin different supabase-js versions whose client types do not match.
 

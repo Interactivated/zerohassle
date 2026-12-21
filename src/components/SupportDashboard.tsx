@@ -72,7 +72,7 @@ export const SupportDashboard = () => {
   
   // Single-flight lock for deep-link auto-join to prevent duplicate join calls
   const deepLinkJoinLockRef = useRef<string | null>(null);
-  const deepLinkLockTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const deepLinkLockTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Cleanup lock timeout on unmount
   useEffect(() => {
